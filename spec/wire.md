@@ -117,6 +117,16 @@ So after a narrowing applies here, a released reader shows more than this one: t
 
 A widening travels the same way and every reader from v0.1.7 on joins it at once, this one too. This reader checks one widening afterwards, locally (ai-tools-alerts#53fy): an entry whose `fixed` no version range of the GitHub advisory states as its first patched version, on a whole read of the thread's sources, is shown with a flag and an upgrade that names no version. The thread, its level, its entry and the match are what every reader shows; nothing is added to the wire and nothing a released reader shows changes (`test_a_relay_bot_widening_of_fixed_shows_the_same_on_every_reader`).
 
+## Thread ids
+
+A relay-bot thread's id is a CVE or GHSA id, bare or followed by `:` and a slug (the collector's scope key, `CVE-2026-123158:openssh`). A reader looks sources up by the id before the colon and never uses the slug (ai-tools-alerts#xm9j).
+
+- **A new thread** is named only by an id that every reader's check since v0.1.8 reads: ASCII; `CVE-` then four digits, `-`, and 4 to 19 digits, or `GHSA-` and three groups of four letters or digits; a slug of 1 to 32 characters from `a-z`, `0-9`, `.` and `-`, starting with a letter or digit. The poster signs no root under any other id (`poster.recompute.publishable`), except a reserved check id, `CVE-2099-...`, bare.
+- **Fourteen threads** posted from 2026-11-07 to 11-11 carry a slug that is a repository path, `<id>:<owner>/<repository>`. Readers v0.1.8 to v0.6.0 do not read that key: the thread is shown at its level, and the member's source check has no result for it, so a relay-bot lowering, withdrawal or narrowing of it is one that check never settles. From the release after 0.6.0 the reader reads the key by its id, and the poster judges these threads and replies to them as to any other. A copy of such a thread in another channel, and its catalog root, carry the same id: the id is the thread's, and no reply can change it.
+- No other id of that form is posted. A reader must not rely on the slug's shape beyond this: one part, or two joined by one `/`, each of 1 to 64 characters from letters, digits, `.`, `_` and `-`.
+
+`tests/test_wire_compat.py` runs each release's own id reading against the poster's rule, and each released reader against a feed with such a thread, a fix reply and a lowering.
+
 ## `min_cli`
 
 The trust root can name the oldest release that reads the feed in full. It is an optional key in the content of the checkpoint key certificate (`trust/checkpoint-key.json`): `"min_cli": "0.2.0"`, three dotted numbers. A CLI older than it prints one `upgrade:` line after every command that reads the feed (`pull`, `check`, `notify`, `plan`, `run`), once it holds the certificate, and goes on working; nothing is refused or hidden because of it. The 0.1.7 release and earlier ignore the key.

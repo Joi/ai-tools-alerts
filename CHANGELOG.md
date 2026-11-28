@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Fourteen alerts that nothing could read are live again, and the relay bot can no longer post an id that its own recompute or a member's check cannot read (ai-tools-alerts#xm9j). Poster and member's CLI. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes.
+
+What was wrong. Thirteen alerts posted on 2026-11-07 and one on 2026-11-11 (five for MCP Inspector, five for the MCP TypeScript SDK, three for the MCP Python SDK, one for git) carry an id of the form `GHSA-...:owner/repository`: the collector's key of that time, published as it stood. The poster's id pattern and the member's were written two weeks later and neither allows a slash after the colon. So the relay bot judged none of the fourteen, read their advisories in no lane, and since 0.1.6 refused every update to them: the last reply on any of them is dated 2026-11-20, and no fix, raise or copy has reached them since. A member's source check left them out and showed no result.
+
+What changed.
+
+- The relay bot reads an id already on the feed with a wider pattern (`candidates.THREAD_ID`) than the one a new thread's id must match (`candidates.BOT_ID`). The fourteen are judged from the first run: read in the thread lanes, raised, lowered and withdrawn like any other thread, and a new sighting of their advisory reaches them.
+- The member's check reads such a key by the id before its colon (`verify.norm_id`). Members get a result for these threads from this release on. A member on v0.1.8 to v0.6.0 sees what they see today: the alert at its level, and no result from the check, which treats the thread as one it cannot judge.
+- One rule decides whether a root's id may be signed (`poster.recompute.publishable`): the relay bot's lookup, this release's check and the check of every release since v0.1.8 must all read it as the same id. A copy and a catalog root state again the id of a thread that exists, so for them the first two decide. The rule is asked when a root or copy is journaled, again before one is sent (so a root an earlier release left in the journal is dropped, not sent), and when a catalog root is composed. Before this the catalog asked the block schema alone and published the fourteen keys again on 2026-11-24.
+- `BOT_ID` now matches only what a member reads: ASCII characters, and a CVE number of 4 to 19 digits. It took any count of digits, any Unicode digit, and two letters outside ASCII.
+- A reserved check id (`CVE-2099-...`) under a slug no longer posts: it would be an alert without the test marker that no member's check reads.
+
+What an operator should know. The summary's `skipped:` line counts `id no reader can read, not posted`; it should stay absent. Each run prints one line naming any thread it cannot judge because an id of its shape is read by no lookup (`N thread(s) not judged, ...`); it should print none, and a line there means the ledger holds an id this release does not know. The catalog pass says how many advisories it did not post for their id. `scripts/audit-thread-ids.py <directory>` lists the ids on a downloaded copy of the mirror's files that some reader cannot read. In the first runs expect the replies that were withheld on the fourteen threads (fixes, corrected ranges), and their ten advisory reads a run in the thread lanes. A rollback is installing the earlier release: the threads go back to unjudged and replies already sent stand.
+
 ## 0.6.0 — 2026-11-28
 
 Three fixes to the relay bot's reading of advisories. A catalog notice corrected by a later read takes its fix and its range from that one read (ai-tools-alerts#6wy8). An advisory page that answers and never parses reaches an end after seven days, as a notice or a counted drop (ai-tools-alerts#psb5). The advisory reads for new candidates take turns, so every candidate is read within a bounded number of runs (ai-tools-alerts#vszx). Poster only: the member's CLI and the mirror exporter are unchanged. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes, so the trust root, the ruleset pin and the checkpoint key certificate stay as they were. The poster writes one new file beside the ledger, `<ledger>.admit-turn.json`, which an older poster ignores, and its state's `waiting` map may hold keys ending in `|end`, which an older poster prunes. A rollback is installing 0.5.0.

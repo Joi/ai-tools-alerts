@@ -60,9 +60,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from aitools_alerts import ruleset, wire
+from aitools_alerts import ruleset, schema, verify, wire
 from aitools_alerts.poster import inputs, sources
-from aitools_alerts.poster.candidates import BOT_ID
+from aitools_alerts.poster.candidates import THREAD_ID
 from aitools_alerts.poster.ledger import QUIET
 
 DWELL = 24 * 3600  # a lower level must be held this long, over complete reads
@@ -215,7 +215,7 @@ def bare_ids(entry) -> set[str] | None:
     adv = entry.advisory
     out = set()
     for i in [adv.get("id"), *(adv.get("aliases") or ()), *entry.aliases]:
-        m = BOT_ID.fullmatch(i) if isinstance(i, str) else None
+        m = THREAD_ID.fullmatch(i) if isinstance(i, str) else None
         if m is None:
             return None
         base = m.group(1)
@@ -247,11 +247,43 @@ def floor(entry, rs) -> str:
 def lookup_id(i) -> str | None:
     """A thread's id as a source is looked up by it (CVE upper case, ``GHSA-`` then
     lower case, a thread key's slug dropped), or None for another shape."""
-    m = BOT_ID.fullmatch(i) if isinstance(i, str) else None
+    m = THREAD_ID.fullmatch(i) if isinstance(i, str) else None
     if m is None:
         return None
     base = m.group(1)
     return base.upper() if base[:3].upper() == "CVE" else "GHSA" + base[4:].lower()
+
+
+def publishable(i, known: bool = False) -> bool:
+    """The one rule on the id of a root the poster signs (xm9j): the poster never
+    publishes an id that its own recompute and the member's check cannot both read.
+
+    A new id must be read by ``lookup_id``, by this release's ``verify.norm_id`` and by
+    ``verify.released_id``, the check of the releases members already run, all three as
+    the same id. ``known``: the id of a thread already on the feed, which a copy and a
+    catalog root state again and no rule can change; it must be read by the first two.
+    A synthetic check id passes: such a thread is a test, takes no update, and the
+    member's check leaves it out by design (``schema.is_synthetic``). Only the bare
+    reserved id is one: under a slug it would post as a real alert no member's check
+    reads, so it does not pass.
+
+    ``main.Run._item`` applies it to every root and copy it journals, ``Run.deliver``
+    again before one is sent, and ``compose.catalog_post`` to every catalog root; ``tests/poster/test_thread_ids.py``
+    holds the rule to its parts."""
+    base = lookup_id(i)
+    if base is None:
+        return False
+    if schema.is_synthetic(i):
+        return True
+    return verify.norm_id(i) == base and (known or verify.released_id(i) == base)
+
+
+def unread(entry) -> list:
+    """The thread's ids that ``bare_ids`` cannot read (its published ones and the ledger's
+    identity set), in order: why ``judged`` leaves the thread out, for the run's log."""
+    adv = entry.advisory
+    return [i for i in dict.fromkeys([adv.get("id"), *(adv.get("aliases") or ()), *entry.aliases])
+            if lookup_id(i) is None]
 
 
 def judged(entry) -> bool:

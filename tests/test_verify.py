@@ -136,13 +136,35 @@ def one(tmp_path, a, product="Claude Code"):
 ])
 def test_norm_id_gives_the_lookup_form(given, want):
     assert verify.norm_id(given) == want
+    assert verify.released_id(given) == want  # xm9j: and so does every release from v0.1.8
+
+
+@pytest.mark.parametrize("given, want", [
+    ("CVE-2026-111760:git/git", "CVE-2026-111760"), ("ghsa-4FC4-wcmh-4g86:modelcontextprotocol/inspector", "GHSA-4fc4-wcmh-4g86"),
+    ("CVE-2026-104850:modelcontextprotocol/typescript-sdk", "CVE-2026-104850"), (G1 + ":A_b.c/d-e", G1),
+    ("CVE-2026-1000:" + "a" * 64 + "/" + "b" * 49, "CVE-2026-1000"),
+])
+def test_norm_id_reads_a_thread_key_whose_slug_is_a_repository_path(given, want):
+    """xm9j: fourteen threads of 2026-11-07 to 11-11 are named so. The id before the colon
+    is what is looked up; no part of the slug enters a URL. The releases to v0.6.0 read none."""
+    assert verify.norm_id(given) == want and verify.url_of(want)
+    assert verify.released_id(given) is None
+
+
+def test_a_thread_under_a_repository_path_key_is_checked(tmp_path):
+    """xm9j, acceptance: the member's check gives a result other than unknown for it. At
+    v0.6.0 the thread was no target of the check and had no result at all."""
+    a = adv(id=G1 + ":anthropics/claude-code", aliases=[G1])
+    n = net((gurl(G1), ghsa()))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match") and n.urls == [gurl(G1)]
 
 
 @pytest.mark.parametrize("given", [
     "AITA-TEST 1", "https://evil.example/x", "../x", "GHSA-aaaa-bbbb", "CVE-2026-1/..", "MAL-1?x=1", "MAL-1/2",
     "CVE-2099-0001", "", None, 7, "MAL-2026-1" + "x" * 200, "GHSA-aaaa-bbbb-cccc\n",
     "LEAD-9a4d0dc65b79:docker", "AITA-TEST-0001", "PYSEC-2026-1", "RUSTSEC-2026-0001", "mal-2026-1",
-    "CVE-2026-1000:", "CVE-2026-1000:a/b", "CVE-2026-1000:a:b", "MAL-2026-1:slug x", "CVE-2099-0001:openssh",
+    "CVE-2026-1000:", "CVE-2026-1000:a/b/c", "CVE-2026-1000:a/", "CVE-2026-1000:/b", "CVE-2026-1000:a:b", "MAL-2026-1:slug x", "CVE-2099-0001:openssh",
 ])
 def test_norm_id_refuses_what_names_no_source(given):
     assert verify.norm_id(given) is None

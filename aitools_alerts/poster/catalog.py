@@ -219,14 +219,15 @@ def send_pass(config, channel_id: str, send, snap: dict | None = None, at: int =
 
         todo = sorted((k for k in known if sent.get(k, {}).get("digest") != fingerprint(known[k])),
                       key=lambda k: (known[k]["posted_at"], k))
-        n = tries = 0
+        n = tries = unreadable = 0
         for k in todo:
             if tries >= MAX_PER_RUN or clock() - start >= DEADLINE:  # attempts, refused ones too
                 break
             d = fingerprint(known[k])
             try:
                 text = compose.catalog_post(known[k])
-            except ValueError:
+            except ValueError as e:
+                unreadable += isinstance(e, compose.UnreadableId)
                 sent[k] = {"event": None, "digest": d}
                 save()
                 continue
@@ -243,5 +244,7 @@ def send_pass(config, channel_id: str, send, snap: dict | None = None, at: int =
                 break
             save()
         save()  # the pruned map, even when nothing was sent
+        if unreadable:  # xm9j: counted and said; the same block is not tried again
+            _say(f"{unreadable} advisory(ies) not posted: the id is one the recompute or the member's check cannot read")
         waiting = sum(1 for k in known if sent.get(k, {}).get("digest") != fingerprint(known[k]))
         return f"{n}/{waiting}"

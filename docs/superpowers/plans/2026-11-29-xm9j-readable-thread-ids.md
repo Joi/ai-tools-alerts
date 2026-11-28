@@ -60,6 +60,19 @@ The spec's eight success criteria, each by the test named above.
 
 Revert the merge commit. Nothing on disk changes form: no state file gains or loses a key.
 
+### Amendments after the plan review (bfefd8d)
+
+Dispositions are in the spec, "Review dispositions". What they change above:
+
+- [x] The fourteen ids and the generated id set live in `tests/thread_id_corpus.py`, shared by the poster tests and `tests/test_wire_compat.py`.
+- [x] `Run.deliver` asks the rule before an unsent root or copy (`Run._readable`, shared with `_item`), drops what fails with its copies, and counts it. Test: a state file with a v0.6.0 root under a twenty-digit CVE number and its copy; the next run sends neither and empties the journal.
+- [x] The filters in `Run.retire` (the `ids` list) and `Run._pages_for` stay on `BOT_ID`: each id there becomes a candidate. Only `_base` and `Run._record` move to `THREAD_ID` in `main.py`. `rules.py` is not touched: `plan_known`'s candidate under the thread's id reaches neither `advisory_ids` nor `evidence` (the through-`main.run` tests pass without it).
+- [x] `recompute.publishable` passes a synthetic id only when the id itself is the reserved one; the property test names the one exception.
+- [x] The "not judged" line is printed in `Run.observe`, once, not at `_judge`.
+- [x] Existing assertions changed: `tests/test_verify.py` (`CVE-2026-1000:a/b` is read now; `a/b/c`, `a/`, `/b` are refused) and `tests/poster/test_compose.py` (a 33-character slug composes; 65 characters, `a/b/c` and `a/` are refused).
+- [x] The audit is `scripts/audit-thread-ids.py <directory>` over a downloaded copy of `feed.json`, `critical.json` and `catalog.json`; exit 2 for a missing file or one with no root. Verification step 4 is: exit 0 on the files of 2026-11-28T20:35:27Z, with fourteen threads listed as read by this release and not by v0.1.8 to v0.6.0.
+- [x] The "fails on v0.6.0" check is a test file run in an unpacked v0.6.0 tree, where `_item` and `catalog_post` take each id that the branch's tests show refused. It is not committed: it asserts the defect.
+
 ### After the merge
 
 - [ ] Comment on ai-tools-alerts#384w for the release session: the fourteen threads enter the recompute on the first run of the new poster; expect lane reads and held-back fix replies; members need the new release for the source check on those threads.

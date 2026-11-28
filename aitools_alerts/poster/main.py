@@ -145,6 +145,7 @@ MAX_RUN_PAGES = 40  # authoritative pages fetched per run; a candidate past it w
 RETIRE_PAGES = 10  # z360: new pages a run may read judging a retired thread's ids; the rest wait
 RETRY_DAYS = 7  # 3qyq: a candidate whose advisory the API did not give is admitted again this long
 UNREAD_NAMED = 40  # vszx: the ids one run's "not read" line names; the rest are counted
+UNREADABLE = "id no reader can read, not posted"  # xm9j: the ``skipped:`` line's count of roots and copies refused for their id
 ENDED = "|end"  # psb5: suffix of the ``waiting`` key that says a candidate reached its end (_end)
 # jsje: a run settles what used to wait for `resolve`.
 SETTLE_SKEW = 600  # an event dated this long before the attempt is still its delivery (a clock step)
@@ -192,7 +193,7 @@ def _complete(adv) -> bool:
 
 def _base(i) -> str:
     """An id without a thread key's slug, case-folded (z360): what an advisory page assigns."""
-    m = candidates.BOT_ID.fullmatch(i) if isinstance(i, str) else None
+    m = candidates.THREAD_ID.fullmatch(i) if isinstance(i, str) else None
     return m.group(1).casefold() if m else i.casefold() if isinstance(i, str) else ""
 
 
@@ -267,6 +268,9 @@ class Run:
         (withheld) for a message the transport would refuse."""
         if not text or len(text) > transport.MAX_CONTENT or "\x00" in text:
             raise ValueError("message too large or not sendable")
+        if not self._readable(kind, text):  # xm9j: counted here, and withheld by every caller
+            self.skipped[UNREADABLE] += 1
+            raise compose.UnreadableId("the recompute or the member's check cannot read the id: the root does not post")
         return {"key": f"{kind}:{scope}:{key_id}:{channel}", "kind": kind, "scope": scope,
                 "ids": list(dict.fromkeys(ids)), "channel": channel, "text": text, "adv": adv,
                 "exploited": exploited is True, "date": date, "sent": None, "root": root,
@@ -274,6 +278,19 @@ class Run:
                 **({"source_title": source_title} if source_title else {}),
                 **({"floor": floor} if floor else {}),  # ny5g: a root's prose floor, for the ledger
                 **({"claim": claim} if claim else {})}  # hh5s: no key without one, as above
+
+    @staticmethod
+    def _readable(kind, text) -> bool:
+        """xm9j: whether a journal item may be signed for its id. A root or a copy carries
+        an advisory's whole block, and its id must be one the recompute and the member's
+        check both read (``recompute.publishable``): a root names a new thread, a copy
+        states again the id of one that exists. Asked twice, so that no root is signed
+        without it: when an item is journaled (``_item``) and before one is sent
+        (``deliver``), which also meets what an earlier release journaled."""
+        if kind not in ("root", "copy"):
+            return True
+        block = schema.parse_post(text)  # never raises; None for a text with no block that reads
+        return block is not None and recompute.publishable(block.id, known=kind == "copy")
 
     @staticmethod
     def _tag(it):
@@ -343,6 +360,15 @@ class Run:
     def deliver(self, it) -> bool:
         ja = it["kind"] == "ja"  # a Japanese reply: a failure ends only the Japanese sends
         if it["sent"] is None:
+            if not self._readable(it["kind"], it["text"]):
+                # xm9j: journaled by a release that did not ask. It never posts: dropped with
+                # the copies that wait on it, counted, and the candidate is planned again from
+                # its sources next run, where admission refuses the id by name.
+                self._drop([it] + [o for o in self.state["outbox"] if it["kind"] == "root" and o["kind"] == "copy"
+                                   and o["root"] is None and _fold(o["ids"]) & _fold(it["ids"])])
+                self.skipped[UNREADABLE] += 1
+                self.n["withheld"] += 1
+                return
             if it["kind"] == "root" and self.led.lookup(it["ids"], scope=it["scope"]) is not None:
                 # Its ids were widened into a known thread while it waited: never a second
                 # thread. Drop it and its copies; the candidate is planned as known next run.
@@ -1005,7 +1031,7 @@ class Run:
                     # recorded other replies since. What it says on the wire is applied to
                     # the thread as it is now: its snapshot would undo them.
                     adv = compose.parse_reply(it["text"], schema.validate(e.advisory)) or adv
-                m = candidates.BOT_ID.fullmatch(adv.id)
+                m = candidates.THREAD_ID.fullmatch(adv.id)
                 low = [m.group(1) if m else adv.id, wire.WITHDRAWN if gone else adv.level]
                 # ny5g: a lowering, recorded for its first channel (kk2q: so is entering the state)
                 if (not e.gone) if gone else RANK[adv.level] < RANK[e.level]:
@@ -2026,6 +2052,13 @@ class Run:
         self.readings: dict[str, list] = {}  # hh5s: root -> the readings its verdict rested on
         pages = len(self.pages)
         waits = sum(e.root_event_id in st["dwell"] for e in entries)
+        # xm9j: a thread with an id of a shape nothing here reads is never judged, whatever
+        # else it carries. Said every run, by its first id: nobody else would notice.
+        blind = [str(e.advisory.get("id")) for e in entries if recompute.unread(e)]
+        if blind:
+            more = f" and {len(blind) - UNREAD_NAMED} more" if len(blind) > UNREAD_NAMED else ""
+            _say(f"{len(blind)} thread(s) not judged, an id of theirs has a shape no lookup reads: "
+                 f"{', '.join(sorted(blind)[:UNREAD_NAMED])}{more}")
         for e in self._in_turn(entries):  # yd1y: each thread, then its members, in the thread's own turn
             # A thread is first in its lane once in as many hours as the lane has threads:
             # its members' turn moves on once in that time, not with the hour.
@@ -2636,6 +2669,8 @@ class Run:
             mine = {_base(a) for a in e.aliases}
             joined = [i.upper() if i.startswith("cve-") else "GHSA" + i[4:] for g in e.joined or () for i in g]
             ids = [i for i in [e.advisory.get("id"), *(e.advisory.get("aliases") or ()), *joined]  # btqg: joined too
+                   # xm9j: BOT_ID, not THREAD_ID: each id becomes a candidate (``_judge_id``), and a
+                   # thread key with a repository path is no candidate's id; its bare alias is here
                    if isinstance(i, str) and candidates.BOT_ID.fullmatch(i) and not compose.is_synthetic(i)
                    and _base(i) in mine and _base(i) not in bases | done]
             if ids:

@@ -29,19 +29,20 @@ Standing ruling (Joi, 2026-11-23): no person acts. Directive c:mxdnkf (Joi, 2026
 - `BOT_ID` stays the pattern of a new id and is tightened to what the member's check reads: ASCII only (`re.ASCII`; today `\d` takes any Unicode digit and `re.I` takes U+017F and U+212A for `s` and `k`), a CVE number of 4 to 19 digits.
 - `THREAD_ID` is new: the same ids, with the slug the member's check allows (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`), optionally followed by `/` and one more such part. It is what reads an id the ledger or the feed already holds.
 
-Every place that reads an existing thread's id uses `THREAD_ID`: `recompute.lookup_id` and `bare_ids`, `main._base` and the ledger reads beside it, `compose.root_post` and `copy_post` (which compose for a thread that exists as well as for a new one). Admission (`Run.admit`), candidate aliases and `rules.evidence` keep `BOT_ID`: they read a candidate.
+Every place that reads an existing thread's id uses `THREAD_ID`: `recompute.lookup_id` and `bare_ids`, `main._base`, the lowering record in `Run._record`, `compose.root_post` and `copy_post` (which compose for a thread that exists as well as for a new one). Admission (`Run.admit`), candidate aliases and `rules.evidence` keep `BOT_ID`: they read a candidate. So do the two places that turn a thread's id back into a candidate, `Run.retire` and `Run._survivors` (through `_judge_id`): a key with a repository path is no candidate's id, and the thread's bare alias is in the same list (review disposition 2).
 
 **The member's reader.** `verify._LEDGER_KEY` takes the same optional second part. `norm_id` still returns the bare id, which alone enters a URL; the slug is dropped as before. The pattern the releases shipped is kept beside it as `_RELEASED_KEY`, read by `verify.released_id(text)`: `norm_id` as v0.1.8 to v0.6.0 have it. Nothing in the reader calls it; the poster's rule and the gate do.
 
 **The rule.** `recompute.publishable(i, known=False)`:
 
-- a synthetic check id (`schema.is_synthetic`) passes: such a thread is a test, takes no update, and the member's check leaves it out by design;
+- a synthetic check id (`schema.is_synthetic`) passes: such a thread is a test, takes no update, and the member's check leaves it out by design. Only the bare reserved id is one: under a slug it would post as a real alert that no member's check reads, so it fails (review disposition 5);
 - a new id passes when `lookup_id(i)`, `verify.norm_id(i)` and `verify.released_id(i)` all read it;
 - with `known=True` (the id of a thread already on the feed) it passes when `lookup_id(i)` and `verify.norm_id(i)` read it.
 
-Applied in two places, which are every path to a signed root:
+Applied in three places, which are every path to a signed root:
 
-- `Run._item`, through which every journal item is built: for a `root` the id in the item's block must pass as new; for a `copy` it must pass as known (a copy is a root of a thread that exists; a new thread's copies carry the id its root just passed with). A failure adds one to `skipped["id no reader can read, not posted"]`, which the run's summary prints, and raises ValueError, which every caller already counts as withheld.
+- `Run._item`, through which every journal item is built: for a `root` the id in the item's block must pass as new; for a `copy` it must pass as known (a copy is a root of a thread that exists; a new thread's copies carry the id its root just passed with). A failure adds one to `skipped["id no reader can read, not posted"]`, which the run prints on its `skipped:` line, and raises ValueError, which every caller already counts as withheld.
+- `Run.deliver`, before an unsent root or copy is sent: the journal outlives an upgrade, and `Run.drain` sends what an earlier release journaled without building it again. An item that fails is dropped with the copies that wait on it and counted the same way; nothing waits for a person, and the candidate is planned again next run, where admission refuses its id by name (review disposition 1).
 - `compose.catalog_post`: the id must pass as known (the catalog's roots are ledger threads, and held notices that passed admission). `catalog.send_pass` counts what compose refuses for the id and says so in one line.
 
 **The poster says what it cannot judge.** The recompute counts the threads `recompute.judged` leaves out for an id of another shape and prints one line naming their first ids. Today that is silent, and the ledger's private identity set (which the public audit cannot see) is the one place an unreadable id may still be.
@@ -72,3 +73,20 @@ Applied in two places, which are every path to a signed root:
 ## Open questions
 
 None that block. The stale catalog roots of 2026-11-24 keep their ids; the catalog reader (ai-tools-alerts#8nb4) is not built, and this reader's `norm_id` reads them.
+
+## Review dispositions
+
+Independent review of this spec and of the plan at bfefd8d (fresheyes, gpt-6.1-sol, high). Every finding is accepted and fixed; none is rebutted.
+
+Spec (1 blocker, 3 substantive):
+
+1. BLOCKER. `_item` is not every path to a signed root: `Run.drain` sends journaled items through `deliver` without building them again, so a root v0.6.0 journaled is sent by the new code. Fixed: `deliver` asks the same rule before an unsent root or copy and drops what fails, with its copies, counted. Test: `test_a_root_an_earlier_release_journaled_is_dropped_not_sent`.
+2. SUBSTANTIVE. `_judge_id` builds a candidate from a thread's id; with the filters of `retire` widened, a slash key would reach `rules.evidence`, get no evidence, and be recorded as kept for good. Fixed by not widening those two filters: they keep `BOT_ID`, as before this change, and the bare alias every such thread carries is judged as it always was.
+3. SUBSTANTIVE. `tests/test_verify.py` required `CVE-2026-1000:a/b` to be refused. Fixed: that case moved to the accepted table, and the refused table gains `a/b/c`, `a/` and `/b`. The same for `tests/poster/test_compose.py`, whose 33-character slug `root_post` now takes: the refused cases are 65 characters, `a/b/c` and `a/`.
+4. SUBSTANTIVE. The audit step named no artifact. Fixed: `scripts/audit-thread-ids.py`, which reads a downloaded copy of the mirror's files, exits 2 on a missing or empty file, and is tested; the fourteen ids are constants in `tests/thread_id_corpus.py`.
+
+Plan (5 blockers, 1 substantive; three repeat the spec's):
+
+5. BLOCKER. The property "every non-synthetic `BOT_ID` match passes as new" was false for `CVE-2099-0001:plain`. Fixed in the rule, not the test: a reserved id under a slug fails, on purpose, and the test states that one exception.
+6. BLOCKER. The log line was planned inside `_judge`, which runs once per thread and again from `recompute`. Fixed: it is printed once in `Run.observe`, before the threads are judged, naming every such thread. Test: `test_the_run_names_a_thread_it_cannot_judge_once`.
+7. BLOCKER (saved outbox roots), BLOCKER (contradicting tests), BLOCKER (audit artifact), SUBSTANTIVE (recovery candidates): dispositions 1, 3, 4 and 2.
