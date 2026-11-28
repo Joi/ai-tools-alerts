@@ -16,8 +16,8 @@ LIVE = [f"{i}:modelcontextprotocol/inspector" for i in (
     + ["CVE-2026-111760:git/git"]
 
 BASES = ["CVE-2026-1234", "cve-2026-1234", "CVE-2026-" + "1" * 19, "CVE-2026-" + "1" * 20, "CVE-2026-123",
-         "CVE-2026-١٢٣٤", "GHSA-abcd-efgh-ijkl", "ghsa-ABCD-efgh-2345", "GHSA-abcd-efgh",
-         "GHSA-ſbcd-efgh-ijkl", "GHSA-abcd-efgh-ijKl", "CVE-2099-0001", "LEAD-0123456789ab", "MAL-2026-1"]
+         "CVE-2026-\u0661\u0662\u0663\u0664", "GHSA-abcd-efgh-ijkl", "ghsa-ABCD-efgh-2345", "GHSA-abcd-efgh",
+         "GHSA-\u017fbcd-efgh-ijkl", "GHSA-abcd-efgh-ij\u212al", "CVE-2099-0001", "LEAD-0123456789ab", "MAL-2026-1"]
 SLUGS = ["", ":openssh", ":mcp-server", ":a.b", ":a_b", ":" + "a" * 32, ":" + "a" * 33, ":" + "a" * 64, ":" + "a" * 65,
-         ":git/git", ":modelcontextprotocol/typescript-sdk", ":a/b/c", ":a/", ":/b", ":", ":a b", ":A/B", ":ſ"]
+         ":git/git", ":modelcontextprotocol/typescript-sdk", ":a/b/c", ":a/", ":/b", ":", ":a b", ":A/B", ":\u017f"]
 IDS = [b + s for b, s in itertools.product(BASES, SLUGS)] + LIVE

@@ -1191,7 +1191,7 @@ class Run:
         it and the record cites nothing else; a vendor site page alone makes a notice. Nothing confirmed and a fetch failed, a page did not parse or
         the page budget ran out: deferred to the next run, never dropped for that.
         ``ev``: the candidate's evidence when it was read already (``admit_all``)."""
-        if not candidates.BOT_ID.fullmatch(c.id):
+        if not candidates.BOT_ID.fullmatch(c.id) or not recompute.publishable(c.id):  # xm9j: or a reserved id under a slug
             self.skipped["id shape"] += 1
             return None
         if ev is None:
@@ -2054,7 +2054,7 @@ class Run:
         waits = sum(e.root_event_id in st["dwell"] for e in entries)
         # xm9j: a thread with an id of a shape nothing here reads is never judged, whatever
         # else it carries. Said every run, by its first id: nobody else would notice.
-        blind = [str(e.advisory.get("id")) for e in entries if recompute.unread(e)]
+        blind = [str(e.advisory.get("id")) for e in entries if recompute.unread(e) and not recompute.judged(e)]
         if blind:
             more = f" and {len(blind) - UNREAD_NAMED} more" if len(blind) > UNREAD_NAMED else ""
             _say(f"{len(blind)} thread(s) not judged, an id of theirs has a shape no lookup reads: "

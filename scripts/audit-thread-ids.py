@@ -9,7 +9,8 @@ critical.json, and catalog.json when the mirror serves one. The script fetches n
 and verifies no signature: it is an audit of ids, not of trust. Fetch the files first,
 for example with curl, into an empty directory.
 
-For every root that carries an advisory block it takes the block's id and aliases and
+For every relay-bot root that carries an advisory block (a curator's thread and a
+reserved check id, CVE-2099-..., are left out: no check targets them) it takes the block's id and aliases and
 every alias a reply of the thread adds, and puts each to three readers:
 poster.recompute.lookup_id, verify.norm_id (this release's check) and
 verify.released_id (the check of v0.1.8 to v0.6.0). One line per thread that some
@@ -18,7 +19,7 @@ reader cannot read, then the counts per file.
 Exit status: 0 when the poster and this release's check read every id (ids only the
 released check cannot read are listed and do not fail: the fourteen keys of 2026-11-07
 to 11-11 are such); 1 when some id is read by neither or by one of the two; 2 when a
-required file is missing, is not an event file, or holds no root with a block, so that
+required file is missing, is not an event file, or holds no such root, so that
 an empty or broken download never counts as a clean audit.
 """
 
@@ -41,7 +42,10 @@ def threads(events) -> list:
         if any(t and t[0] == "e" for t in e.get("tags", ())):
             continue
         adv = schema.parse_post(e.get("content"))
-        if adv is not None:
+        # The relay bot's threads only, and no check thread: a curator names a thread as
+        # they choose, a reserved check id is unread by design, and the member's check
+        # targets neither (``verify.run``).
+        if adv is not None and adv.posted_by == verify.BOT and not schema.is_synthetic(adv.id):
             roots[e["id"]] = [adv.id, *adv.aliases]
             order.append(e["id"])
     for e in sorted(events, key=lambda e: e.get("created_at", 0)):
@@ -66,7 +70,7 @@ def audit(directory: Path, out=sys.stdout) -> int:
             print(f"{name}: not an event file ({type(err).__name__})", file=out)
             return 2
         if not found:
-            print(f"{name}: no root with an advisory block; nothing was audited", file=out)
+            print(f"{name}: no relay-bot root with an advisory block; nothing was audited", file=out)
             return 2
         bad = old = 0
         for root, ids in found:

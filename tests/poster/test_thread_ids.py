@@ -132,13 +132,26 @@ def test_what_admission_takes_the_rule_takes():
     assert not any(candidates.BOT_ID.fullmatch(i) for i in IDS if not candidates.THREAD_ID.fullmatch(i))
 
 
-@pytest.mark.parametrize("i", ["CVE-2026-" + "1" * 20, "CVE-2026-١٢٣٤", "GHSA-ſbcd-efgh-ijkl",
-                               "GHSA-abcd-efgh-ijKl", KEY, "CVE-2099-0001:openssh", None, 7])
-def test_ids_the_poster_took_at_v0_6_0_and_no_member_reads(i):
-    """What ``BOT_ID`` matched before this change and a member's check never read: a CVE
-    number past 19 digits, a digit or a letter outside ASCII. And what it never matched."""
+@pytest.mark.parametrize("i", ["CVE-2026-" + "1" * 20, "CVE-2026-\u0661\u0662\u0663\u0664", "GHSA-\u017fbcd-efgh-ijkl",
+                               "GHSA-abcd-efgh-ij\u212al"])
+def test_admission_no_longer_takes_what_it_took_at_v0_6_0_outside_the_members_pattern(i):
+    """``BOT_ID`` matched each of these at v0.6.0: a CVE number past 19 digits, a digit
+    and two letters outside ASCII. No root may carry one, and admission refuses it."""
+    assert not recompute.publishable(i) and not candidates.BOT_ID.fullmatch(i)
+
+
+@pytest.mark.parametrize("i", [KEY, "CVE-2099-0001:openssh", "LEAD-0123456789ab:docker", "", None, 7])
+def test_ids_no_new_root_may_carry(i):
     assert not recompute.publishable(i)
-    assert not (isinstance(i, str) and candidates.BOT_ID.fullmatch(i)) or i == "CVE-2099-0001:openssh"
+
+
+def test_a_reserved_check_id_under_a_slug_is_refused_at_admission(env, capsys):
+    """It matches ``BOT_ID``, and no member's check reads it: refused by name at admission,
+    not planned and then withheld every run."""
+    env.collector([finding(fid="CVE-2099-0001:claude-code")])
+    code, summary, relay = env.run()
+    assert code == 0 and not relay.calls and "withheld=0" in summary, summary
+    assert "skipped: id shape=1" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------- where a root is signed
@@ -230,8 +243,10 @@ def test_a_catalog_pass_counts_what_it_refuses_and_sends_the_rest(env, capsys, m
 
 # ---------------------------------------------------------------- the audit script
 
-def audit(tmp_path, *ids, files=("feed.json", "critical.json")):
-    events = [{"id": f"{n:064x}", "created_at": n, "tags": [], "content": text_of(i)} for n, i in enumerate(ids, 1)]
+def audit(tmp_path, *ids, files=("feed.json", "critical.json"), by="relay-bot"):
+    events = [{"id": f"{n:064x}", "created_at": n, "tags": [],
+               "content": schema.render_post(schema.validate({**block(i), "posted_by": by}), "HIGH: an advisory")}
+              for n, i in enumerate(ids, 1)]
     for name in files:
         (tmp_path / name).write_text(json.dumps({"events": events}))
     return subprocess.run([sys.executable, str(SCRIPT), str(tmp_path)], capture_output=True, text=True, timeout=60)
@@ -246,6 +261,9 @@ def test_the_audit_lists_what_cannot_be_read_and_never_passes_on_nothing(tmp_pat
     assert "feed.json: 2 threads; 0 with an id the poster or this release cannot read; 1 with" in got.stdout
     got = audit(tmp_path, G, "LEAD-0123456789ab:docker")
     assert got.returncode == 1 and "read by neither or by one: LEAD-0123456789ab:docker" in got.stdout, got
+    assert audit(tmp_path, G, "CVE-2099-0001").returncode == 0  # a check thread is unread by design
+    assert audit(tmp_path, "CVE-2099-0001").returncode == 2  # and is no thread to audit
+    assert audit(tmp_path, "AITA-2026-0001", by="curator").returncode == 2  # nor is a curator's
     assert audit(tmp_path).returncode == 2  # no root at all
     (tmp_path / "critical.json").unlink()
     assert audit(tmp_path, G, files=("feed.json",)).returncode == 2  # a required file is missing

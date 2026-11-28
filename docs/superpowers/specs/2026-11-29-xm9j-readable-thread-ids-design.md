@@ -47,7 +47,7 @@ Applied in three places, which are every path to a signed root:
 
 **The poster says what it cannot judge.** The recompute counts the threads `recompute.judged` leaves out for an id of another shape and prints one line naming their first ids. Today that is silent, and the ledger's private identity set (which the public audit cannot see) is the one place an unreadable id may still be.
 
-**Correction, with no person.** Nothing is re-posted. When the poster runs this code the fourteen threads are judged in its next run: read in the thread lanes, raised, lowered, withdrawn and updated by new sightings like any other. Members read them with the source check from the release that carries this. On a released reader they stay as they are today: shown at their level, result unknown, a lowering applied after checkpoints 72 hours apart.
+**Correction, with no person.** Nothing is re-posted. When the poster runs this code the fourteen threads are judged in its next run: read in the thread lanes, raised, lowered, withdrawn and updated by new sightings like any other. Members read them with the source check from the release that carries this. On a released reader they stay as they are today: shown at their level, with no result from the source check, and a lowering handled as one the check has not settled (spec/wire.md).
 
 ## Alternatives considered
 
