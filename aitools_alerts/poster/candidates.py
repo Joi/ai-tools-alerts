@@ -52,7 +52,17 @@ _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 # An advisory id, and the only shapes a signed post names (h340): a CVE or GHSA id,
 # as a primary id optionally followed by ":" and the collector's scope slug (its thread key).
 ADVISORY_ID = re.compile(r"CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}", re.I)
-BOT_ID = re.compile(r"(CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3})(?::[a-z0-9][a-z0-9.-]{0,31})?", re.I)
+# Two patterns, and why they differ (xm9j). BOT_ID is what a NEW thread may be named: only
+# what the member's check of every release reads (``verify.released_id``), so ASCII alone
+# and a CVE number of 4 to 19 digits. THREAD_ID is what a thread ALREADY on the feed may be
+# named: the same ids, with the slug as wide as the member's check takes it and, after it,
+# one "/" and a second part. The collector's key for a product named by its repository was
+# ``<id>:<owner>/<repository>`` until 2026-11-11, and fourteen threads carry one. Whatever
+# reads a ledger or feed id uses THREAD_ID; admission and a candidate's aliases use BOT_ID.
+_BASE_ID = r"(CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[0-9a-z]{4}){3})"
+_SLUG_PART = r"[a-z0-9][a-z0-9._-]{0,63}"
+BOT_ID = re.compile(_BASE_ID + r"(?::[a-z0-9][a-z0-9.-]{0,31})?", re.I | re.A)
+THREAD_ID = re.compile(_BASE_ID + rf"(?::{_SLUG_PART}(?:/{_SLUG_PART})?)?", re.I | re.A)
 _PKG_ECOSYSTEM = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 MAX_PACKAGE = 214
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")

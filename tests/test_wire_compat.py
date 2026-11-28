@@ -18,12 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from aitools_alerts import check, nostr, pull, ruleset, schema, wire
+from aitools_alerts import check, nostr, pull, ruleset, schema, verify, wire
 from aitools_alerts.inventory import Installed, Inventory
 from aitools_alerts.poster import compose, rules, transport
 from aitools_alerts.schema import Action, Product
 from aitools_alerts.state import State
 from mirror_helpers import CHANNELS, advisory, mirror_now, released_reader
+from thread_id_corpus import IDS, LIVE
 
 RELEASED = ("v0.1.4", "v0.1.5", "v0.1.6", "v0.1.7")
 CLAIM_READERS = ("v0.1.8", "v0.2.0", "v0.2.1")  # they compute expiry from the claim tag (r0ra)
@@ -613,3 +614,49 @@ def test_an_event_dated_after_the_checkpoint_that_lists_it_is_admitted_and_its_c
     assert pulled() == ([now - 600, {CVE: "critical"}],) * 2  # not judged: counted now, this claim would give high
     m.checkpoint(now=now - 100)
     assert pulled() == ([now - 100, {CVE: "high"}],) * 2  # judged, and the claim does not hold critical
+
+
+# ---------------------------------------------------------------- thread ids (xm9j)
+
+ID_READERS = CLAIM_READERS + WITHDRAWAL_READERS + ("v0.4.0", "v0.5.0", "v0.6.0")  # every release with a source check
+SLASH = GHSA + ":anthropics/claude-code"  # a key as fourteen threads of 2026-11-07 to 11-11 carry it
+NORM = """
+import json
+from aitools_alerts import verify
+print(json.dumps([verify.norm_id(i) for i in json.loads(sys.argv[2])]))
+"""
+
+
+@pytest.mark.parametrize("tag", ID_READERS)
+def test_the_released_pattern_is_the_one_each_release_ships(tmp_path, tag):
+    """``verify.released_id`` is what the poster holds a new thread's id to
+    (``poster.recompute.publishable``). It is a copy of released code, so it is held to
+    the code: each release's own ``norm_id``, run from its tag, over every shape."""
+    out = released_reader(tmp_path, tag=tag).py(NORM, json.dumps(IDS))
+    assert out.returncode == 0, out.stderr
+    theirs = json.loads(out.stdout)
+    assert theirs == [verify.released_id(i) for i in IDS]
+    assert sum(x is not None for x in theirs) > 20  # the comparison is not of nothing with nothing
+    assert not any(theirs[IDS.index(k)] for k in LIVE)  # none of them reads the fourteen
+    assert all(verify.norm_id(k) for k in LIVE)  # this reader does
+
+
+@pytest.mark.parametrize("tag", RELEASED + ID_READERS)
+def test_a_thread_under_a_repository_path_key_shows_on_every_released_reader(tmp_path, tag):
+    """The fourteen become live threads again: the poster judges them and sends them
+    fixes and level replies. Every released reader goes on showing such a thread through
+    them, at this reader's level or a higher one, to the member whose machine it matches.
+    The root has no claim, as theirs have none, so it does not decay on any reader."""
+    m, now = mirror_now()
+    t = now - 3600
+    prev = advisory(id=SLASH, aliases=[GHSA], level="high", posted_by="relay-bot")
+    root = poster_event(m, schema.render_post(prev, "Body line."), t)
+    poster_event(m, m.patch_text(products=[asdict(p) for p in FIX]), t + 100, reply_to=root["id"])
+    low = poster_event(m, compose.level_post(prev, "notice"), t + 200, reply_to=root["id"])
+    assert json.loads(schema._last_block(low["content"])) == {"level": "notice"}
+    mine, theirs = this_reader(m, now, tmp_path), released(tmp_path, tag, m, now)
+    for at in (str(now), str(now + MONTH)):
+        assert list(theirs[at]) == list(mine[at]) == [SLASH]
+        assert pull._RANK[theirs[at][SLASH][0]] >= pull._RANK[mine[at][SLASH][0]], theirs[at]
+        assert theirs[at][SLASH][2] and mine[at][SLASH][2]  # the member with the tool installed is told
+    assert mine[str(now)][SLASH][0] == "high"  # the lowering is an offer: nothing has checked it yet

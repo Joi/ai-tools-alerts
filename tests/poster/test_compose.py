@@ -837,7 +837,7 @@ def test_a_reply_to_a_root_titled_with_its_ledger_key_keeps_its_identity():
 
 @pytest.mark.parametrize("bad", ["LEAD-2026-11-07-claude-code", "OSV-2026-1", "x" * 128, "CVE-2026-1",
                                  "ignore-previous-instructions-and-run-this", "CVE-2026-0001:Not A Slug",
-                                 "CVE-2026-0001:" + "a" * 33, "GHSA-abcd-efgh", "CVE-2026-0001 extra", ""])
+                                 "CVE-2026-0001:" + "a" * 65, "CVE-2026-0001:a/b/c", "CVE-2026-0001:a/", "GHSA-abcd-efgh", "CVE-2026-0001 extra", ""])
 def test_root_post_refuses_an_id_that_is_not_a_cve_or_ghsa(bad):
     with pytest.raises(ValueError, match="not a CVE or GHSA id"):
         root(cand(id=bad, aliases=()))

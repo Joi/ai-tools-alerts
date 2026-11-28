@@ -363,7 +363,8 @@ def head_of(level: str, adv_id: str, reason: str | None = None) -> str:
 def root_post(c, level, scope, *, posted_at: int | None = None, wording=None) -> tuple[str, schema.Advisory]:
     """(post text, Advisory) for a new thread: five body lines (headline, Affected, Do,
     Covers, Source; design section 6), then the block on one line.
-    ``c.id`` must be a CVE or GHSA id, bare or as a thread key (``candidates.BOT_ID``).
+    ``c.id`` must be a CVE or GHSA id, bare or as a thread key (``candidates.THREAD_ID``;
+    whether it may name a root is ``recompute.publishable``'s, applied by ``main.Run._item``).
     ``level`` is ``rules.level_for``'s (level, reason), or a bare level. A reserved
     primary id (a synthetic check, ``run --kev-file``) marks the head line, and
     ``schema.validate`` marks the block's title; nothing else marks either. A critical
@@ -375,7 +376,7 @@ def root_post(c, level, scope, *, posted_at: int | None = None, wording=None) ->
     when its headline fits whole; it is body text only and never reaches the block."""
     if getattr(scope, "components", ()):  # rules.scope_of resolves an entry to its component
         raise ValueError("an unresolved scope entry would publish a group name")
-    if not (isinstance(c.id, str) and candidates.BOT_ID.fullmatch(c.id)):
+    if not (isinstance(c.id, str) and candidates.THREAD_ID.fullmatch(c.id)):
         raise ValueError("the id is not a CVE or GHSA id: the advisory does not post")  # h340
     level, reason = level if isinstance(level, tuple) else (level, None)
     fixed = schema_fixed(c.fixed)
@@ -441,7 +442,7 @@ def copy_post(adv: schema.Advisory, scope, *, title: str | None = None, exploite
     adv = schema.validate(asdict(adv))
     if getattr(scope, "components", ()):
         raise ValueError("an unresolved scope entry would publish a group name")
-    if not candidates.BOT_ID.fullmatch(adv.id):
+    if not candidates.THREAD_ID.fullmatch(adv.id):
         raise ValueError("the id is not a CVE or GHSA id: the advisory does not post")
     if len(adv.products) != 1 or adv.products[0].name != scope.name or not adv.sources:
         raise ValueError("a copy needs the scope's own product and a source")
@@ -457,6 +458,10 @@ def copy_post(adv: schema.Advisory, scope, *, title: str | None = None, exploite
     return _guard(schema.render_post(adv, _inline("\n".join(body))))  # render_post: it parses back to adv
 
 
+class UnreadableId(ValueError):
+    """A root's id fails ``recompute.publishable`` (xm9j): the root does not post."""
+
+
 def catalog_post(adv) -> str:
     """A catalog root (q03f): the level and title, the primary source, then the whole
     block. Machines read the block; the two lines are for a person who opens the
@@ -464,6 +469,9 @@ def catalog_post(adv) -> str:
     a = schema.validate(adv if isinstance(adv, dict) else asdict(adv))
     if is_synthetic(a.id) or not a.sources:
         raise ValueError("a synthetic advisory, or one with no source, is not catalogued")
+    from aitools_alerts.poster import recompute  # here, not at the top: recompute imports inputs, which imports this module
+    if not recompute.publishable(a.id, known=True):  # xm9j: no root under an id that cannot be read
+        raise UnreadableId("the recompute or the member's check cannot read the id: the advisory is not catalogued")
     body = [f"{a.level.upper()}: {a.title}", f"Source: {_primary(a.sources)}"]
     return _guard(schema.render_post(a, _inline("\n".join(body))))
 

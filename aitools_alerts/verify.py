@@ -46,7 +46,7 @@ from . import check, ruleset, schema, versions, wire
 from .state import write_json
 
 __all__ = ["KEV_URL", "HOSTS", "LIMITS", "TIMEOUT", "MAX_FETCHES", "RUN_SECONDS", "FILE", "BOT",
-           "norm_id", "url_of", "default_fetch", "state_key", "judge", "summary", "load", "run",
+           "norm_id", "released_id", "url_of", "default_fetch", "state_key", "judge", "summary", "load", "run",
            "result_for", "at_level", "lowering", "claimed", "Asked", "Unsaved", "TooLarge", "pkey", "scope_of",
            "narrowing", "fixed_stated"]
 
@@ -80,8 +80,13 @@ _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{1,128}"')
 _HEX = re.compile(r"[0-9a-f]{64}")
 _REPO_URL = re.compile(r"https://api\.github\.com/repos/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100})"
                        r"/security-advisories/(GHSA(?:-[0-9a-z]{4}){3})")
-_LEDGER_KEY = re.compile(r"((?:CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[0-9A-Za-z]{4}){3})):[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
-                         re.IGNORECASE)
+# xm9j: _RELEASED_KEY is the thread key as every release from v0.1.8 to v0.6.0 reads it,
+# kept so the poster can hold a new id to it (``released_id``); it must never change.
+# _LEDGER_KEY also takes the key fourteen threads of 2026-11-07 to 11-11 carry, whose slug
+# is a repository path: one "/" and a second part. Only the id before the colon is used.
+_RELEASED_KEY = re.compile(r"((?:CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[0-9A-Za-z]{4}){3})):[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
+                           re.IGNORECASE)
+_LEDGER_KEY = re.compile(_RELEASED_KEY.pattern + r"(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?", re.IGNORECASE)
 RETRY_S = 86400  # a result that is not "confirmed" is read again after a day
 FRESH_S = 2 * RETRY_S  # c1g2: a result older than this confirms no lowering
 _CONNECTION = http.client.HTTPSConnection  # tests replace it
@@ -97,9 +102,21 @@ def norm_id(text) -> str | None:
     its id. Of OSV's ids only ``MAL-`` ones are looked up: the ruleset gives
     no other OSV entry any authority, and an internal key (``LEAD-...``,
     ``AITA-...``) has the same loose shape and must never be sent anywhere."""
+    return _norm(text, _LEDGER_KEY)
+
+
+def released_id(text) -> str | None:
+    """``norm_id`` as the releases v0.1.8 to v0.6.0 have it (xm9j): what a member who has
+    not upgraded reads. Nothing in the reader calls it. The poster names no new thread by
+    an id this returns None for (``poster.recompute.publishable``), and
+    ``tests/test_wire_compat.py`` holds it to each release's own ``norm_id``."""
+    return _norm(text, _RELEASED_KEY)
+
+
+def _norm(text, pattern) -> str | None:
     if not isinstance(text, str) or len(text) > 128:
         return None
-    key = _LEDGER_KEY.fullmatch(text)
+    key = pattern.fullmatch(text)
     if key is not None:
         text = key.group(1)
     head = text[:5].upper()
