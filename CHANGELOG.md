@@ -2,7 +2,7 @@
 
 ## 0.7.0 — 2026-11-29
 
-Fourteen alerts posted under an id of the form `GHSA-...:owner/repository` are judged again, and a member's check reads them (ai-tools-alerts#xm9j). Poster and member's CLI. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes, so the trust root, the ruleset pin and the checkpoint key certificate stay as they were. A member on v0.1.8 to v0.6.0 keeps seeing these alerts at their level with no result from the source check; this release gives that result. A rollback is installing 0.6.0: the fourteen go back to unjudged, and replies already sent stand.
+Fourteen alerts posted under an id of the form `<CVE or GHSA id>:owner/repository` are judged again, and a member's check reads them (ai-tools-alerts#xm9j). Poster and member's CLI. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes, so the trust root, the ruleset pin and the checkpoint key certificate stay as they were. A member on v0.1.8 to v0.6.0 keeps seeing these alerts at their level with no result from the source check; this release gives that result. A rollback is installing 0.6.0: the fourteen go back to unjudged, and replies already sent stand.
 
 Fourteen alerts that nothing could read are live again, and the relay bot can no longer post an id that its own recompute or a member's check cannot read (ai-tools-alerts#xm9j). Poster and member's CLI. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes.
 
