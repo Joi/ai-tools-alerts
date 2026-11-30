@@ -110,7 +110,7 @@ Until ai-tools-alerts#vzc3 the poster also sent each post through this route, as
 
 What remains is a put-only route for the feed checkpoint (ai-tools-alerts#nfm3), a signed document the relay does not store. It holds no key. The vzc3 removal took the whole route off the VM; the checkpoint's rollout installs it again with the steps below.
 
-The release pinned in Release files above (v0.8.0) carries this route, as v0.1.6, v0.1.7, v0.1.8, v0.2.0, v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.6.0 and v0.8.0 did. Every release before v0.1.6 predates this route: v0.1.5's guard still allows the retired send shape and has no `mirror-put`. Take every file of this section from the `$rel` the Release files block sets. Before installing anything, check that export, and stop if either check fails:
+The release pinned in Release files above (v0.8.0) carries this route, as v0.1.6, v0.1.7, v0.1.8, v0.2.0, v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.6.0 and v0.7.0 did. Every release before v0.1.6 predates this route: v0.1.5's guard still allows the retired send shape and has no `mirror-put`. Take every file of this section from the `$rel` the Release files block sets. Before installing anything, check that export, and stop if either check fails:
 
 ```bash
 test -f "${rel:?}/ops/vm/mirror-put" &&
