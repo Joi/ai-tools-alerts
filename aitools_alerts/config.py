@@ -211,7 +211,8 @@ auto_apply = []
 # lang = "ja"
 
 # Check alerts against their primary source once an hour: the CISA KEV file,
-# api.github.com/advisories and api.osv.dev, at most 10 requests a run.
+# api.github.com/advisories and api.osv.dev, at most 10 requests a run, then at
+# most 5 for a vendor's own advisory on api.github.com that the database lacks.
 # "matched": only alerts that match a tool on this machine (GitHub or OSV can
 # then tell, by address, which advisories apply here). "all": every alert.
 # "off": no request; nothing is verified.

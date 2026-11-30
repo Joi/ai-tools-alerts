@@ -1,0 +1,606 @@
+{
+ "modelcontextprotocol/inspector GHSA-4fc4-wcmh-4g86": {
+  "cve_id": null,
+  "cvss": {
+   "score": 9.6,
+   "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 9.6,
+    "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [],
+  "cwes": [],
+  "ghsa_id": "GHSA-4fc4-wcmh-4g86",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-4fc4-wcmh-4g86"
+   }
+  ],
+  "severity": "critical",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/inspector/security-advisories/GHSA-4fc4-wcmh-4g86",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.13.0, <= 1.0.2"
+   },
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector-client"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.13.0, <= 1.0.2"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/inspector GHSA-6x67-4w4w-9f3w": {
+  "cve_id": null,
+  "cvss": {
+   "score": 9.6,
+   "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 9.6,
+    "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [],
+  "cwes": [],
+  "ghsa_id": "GHSA-6x67-4w4w-9f3w",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-6x67-4w4w-9f3w"
+   }
+  ],
+  "severity": "critical",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/inspector/security-advisories/GHSA-6x67-4w4w-9f3w",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.20.0, <= 1.0.2"
+   },
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector-client"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.20.0, <= 1.0.2"
+   },
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector-server"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.20.0, <= 1.0.2"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/inspector GHSA-q978-78c7-phqw": {
+  "cve_id": null,
+  "cvss": {
+   "score": 8.8,
+   "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 8.8,
+    "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-78",
+   "CWE-88"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-78"
+   },
+   {
+    "cwe_id": "CWE-88"
+   }
+  ],
+  "ghsa_id": "GHSA-q978-78c7-phqw",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-q978-78c7-phqw"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/inspector/security-advisories/GHSA-q978-78c7-phqw",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector"
+    },
+    "patched_versions": "2.12.0",
+    "vulnerable_version_range": ">= 2.0.0, <= 2.11.0"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/inspector GHSA-vcc9-3xgm-p9v4": {
+  "cve_id": null,
+  "cvss": {
+   "score": null,
+   "vector_string": null
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": null,
+    "vector_string": null
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-200",
+   "CWE-346"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-200"
+   },
+   {
+    "cwe_id": "CWE-346"
+   }
+  ],
+  "ghsa_id": "GHSA-vcc9-3xgm-p9v4",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-vcc9-3xgm-p9v4"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/inspector/security-advisories/GHSA-vcc9-3xgm-p9v4",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector"
+    },
+    "patched_versions": "2.12.0",
+    "vulnerable_version_range": ">= 2.0.0, <= 2.11.0"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/inspector GHSA-wmjf-2m46-2352": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.5,
+   "vector_string": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.5,
+    "vector_string": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-306"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-306"
+   }
+  ],
+  "ghsa_id": "GHSA-wmjf-2m46-2352",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-wmjf-2m46-2352"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/inspector/security-advisories/GHSA-wmjf-2m46-2352",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.14.1, <= 1.0.2"
+   },
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "@modelcontextprotocol/inspector-server"
+    },
+    "patched_versions": "1.0.3",
+    "vulnerable_version_range": ">= 0.14.1, <= 1.0.2"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-6hqx-gqrx-c5r2": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.8,
+   "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.8,
+    "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-94",
+   "CWE-829"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-94"
+   },
+   {
+    "cwe_id": "CWE-829"
+   }
+  ],
+  "ghsa_id": "GHSA-6hqx-gqrx-c5r2",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-6hqx-gqrx-c5r2"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-6hqx-gqrx-c5r2",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.11",
+    "vulnerable_version_range": "< 2026.11.11"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-87qg-cmw8-jc5m": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.8,
+   "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.8,
+    "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-78"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-78"
+   }
+  ],
+  "ghsa_id": "GHSA-87qg-cmw8-jc5m",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-87qg-cmw8-jc5m"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-87qg-cmw8-jc5m",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.18",
+    "vulnerable_version_range": "< 2026.11.18"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-8wv7-r664-7594": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.8,
+   "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.8,
+    "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-15"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-15"
+   }
+  ],
+  "ghsa_id": "GHSA-8wv7-r664-7594",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-8wv7-r664-7594"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-8wv7-r664-7594",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.18",
+    "vulnerable_version_range": "< 2026.11.18"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-9vjp-x34c-xg6v": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.8,
+   "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.8,
+    "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-78",
+   "CWE-367"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-78"
+   },
+   {
+    "cwe_id": "CWE-367"
+   }
+  ],
+  "ghsa_id": "GHSA-9vjp-x34c-xg6v",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-9vjp-x34c-xg6v"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-9vjp-x34c-xg6v",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.18",
+    "vulnerable_version_range": ">= 2026.11.4, < 2026.11.18"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-h2g3-rwxm-xfm3": {
+  "cve_id": null,
+  "cvss": {
+   "score": null,
+   "vector_string": null
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": null,
+    "vector_string": null
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-77",
+   "CWE-78"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-77"
+   },
+   {
+    "cwe_id": "CWE-78"
+   }
+  ],
+  "ghsa_id": "GHSA-h2g3-rwxm-xfm3",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-h2g3-rwxm-xfm3"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-h2g3-rwxm-xfm3",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.18",
+    "vulnerable_version_range": ">= 2026.11.4, < 2026.11.18"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "modelcontextprotocol/servers GHSA-pm7p-vphh-2cg7": {
+  "cve_id": null,
+  "cvss": {
+   "score": 7.8,
+   "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 7.8,
+    "vector_string": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-78",
+   "CWE-184"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-78"
+   },
+   {
+    "cwe_id": "CWE-184"
+   }
+  ],
+  "ghsa_id": "GHSA-pm7p-vphh-2cg7",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-pm7p-vphh-2cg7"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/modelcontextprotocol/servers/security-advisories/GHSA-pm7p-vphh-2cg7",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "pip",
+     "name": "mcp-server-git"
+    },
+    "patched_versions": "2026.11.18",
+    "vulnerable_version_range": "< 2026.11.18"
+   }
+  ],
+  "withdrawn_at": null
+ },
+ "openclaw/openclaw GHSA-pw3x-g8v8-fvj2": {
+  "cve_id": null,
+  "cvss": {
+   "score": 8.8,
+   "vector_string": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+  },
+  "cvss_severities": {
+   "cvss_v3": {
+    "score": 8.8,
+    "vector_string": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+   },
+   "cvss_v4": {
+    "score": null,
+    "vector_string": null
+   }
+  },
+  "cwe_ids": [
+   "CWE-863"
+  ],
+  "cwes": [
+   {
+    "cwe_id": "CWE-863"
+   }
+  ],
+  "ghsa_id": "GHSA-pw3x-g8v8-fvj2",
+  "identifiers": [
+   {
+    "type": "GHSA",
+    "value": "GHSA-pw3x-g8v8-fvj2"
+   }
+  ],
+  "severity": "high",
+  "state": "published",
+  "url": "https://api.github.com/repos/openclaw/openclaw/security-advisories/GHSA-pw3x-g8v8-fvj2",
+  "vulnerabilities": [
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "openclaw"
+    },
+    "patched_versions": "2026.10.33",
+    "vulnerable_version_range": ">= 2026.9.2, < 2026.10.33"
+   },
+   {
+    "package": {
+     "ecosystem": "npm",
+     "name": "openclaw"
+    },
+    "patched_versions": "2026.11.4",
+    "vulnerable_version_range": ">= 2026.11.1, < 2026.11.4"
+   }
+  ],
+  "withdrawn_at": null
+ }
+}

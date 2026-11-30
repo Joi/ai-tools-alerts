@@ -1,7 +1,10 @@
 """The member's own check of an alert against its primary source (fv4g).
 
-Three endpoints, fixed here, and no other URL: the CISA KEV file,
-``api.github.com/advisories/<GHSA id>`` and ``api.osv.dev/v1/vulns/<id>``.
+Four endpoints, fixed here, and no other URL: the CISA KEV file,
+``api.github.com/advisories/<GHSA id>``, ``api.osv.dev/v1/vulns/<id>`` and, for a
+GHSA first id the second answered 404 for, the vendor's own advisory at
+``api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>``
+(ai-tools-alerts#19tb; the repository is the scope file's, ``_Run.repos``).
 The id comes from the thread's advisory id and aliases and enters a URL only
 after ``norm_id`` accepted it (``ruleset.source_of`` names its source). No
 URL, title or other text of an event is ever requested.
@@ -26,7 +29,9 @@ booleans the ruleset computed, an ETag of an ETag's shape, the ids the
 response names, each only in the exact form of a CVE, GHSA or MAL id, and the
 version ranges and first patched versions a GitHub advisory states for a scope
 product, each only when ``versions`` reads it (``_pair``). A run makes at most MAX_FETCHES
-requests in at most RUN_SECONDS, each bounded as a whole by a worker thread.
+requests in at most RUN_SECONDS, each bounded as a whole by a worker thread; then, in what
+is left of those seconds, at most MAX_REPO_FETCHES for vendors' repository advisories,
+which take none of the first and of which nothing but the result is stored.
 """
 
 from __future__ import annotations
@@ -45,18 +50,21 @@ from urllib.parse import quote, urlsplit
 from . import check, ruleset, schema, versions, wire
 from .state import write_json
 
-__all__ = ["KEV_URL", "HOSTS", "LIMITS", "TIMEOUT", "MAX_FETCHES", "RUN_SECONDS", "FILE", "BOT",
-           "norm_id", "released_id", "url_of", "default_fetch", "state_key", "judge", "summary", "load", "run",
+__all__ = ["KEV_URL", "HOSTS", "LIMITS", "TIMEOUT", "MAX_FETCHES", "MAX_REPO_FETCHES", "MAX_REPOS", "RUN_SECONDS", "FILE",
+           "BOT", "norm_id", "released_id", "url_of", "repo_url", "default_fetch", "state_key", "judge", "summary", "load", "run",
            "result_for", "at_level", "lowering", "claimed", "Asked", "Unsaved", "TooLarge", "pkey", "scope_of",
            "narrowing", "fixed_stated"]
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 _GHSA_URL = "https://api.github.com/advisories/"
 _OSV_URL = "https://api.osv.dev/v1/vulns/"
+_REPO_API = "https://api.github.com/repos/"  # 19tb: a vendor's own advisory, where the database has none
 HOSTS = frozenset({"www.cisa.gov", "api.github.com", "api.osv.dev"})
 LIMITS = {"kev": 8 << 20, "ghsa": 256 << 10, "osv": 256 << 10}
 TIMEOUT = 10.0  # one request, from the call to the last byte
 MAX_FETCHES = 10  # per run
+MAX_REPO_FETCHES = 5  # 19tb: per run, after those and beside them: the requests for a vendor's repository advisory
+MAX_REPOS = 3  # 19tb: the repositories one thread's first id is asked of; with more, none
 RUN_SECONDS = 30.0
 MAX_ALIASES = 3  # aliases of one thread that are read in one run
 MAX_LISTED = 8  # nx25: aliases of a CVE first id that count: the first this machine saw listed
@@ -87,6 +95,7 @@ _REPO_URL = re.compile(r"https://api\.github\.com/repos/([A-Za-z0-9._-]{1,100})/
 _RELEASED_KEY = re.compile(r"((?:CVE-[0-9]{4}-[0-9]{4,19}|GHSA(?:-[0-9A-Za-z]{4}){3})):[A-Za-z0-9][A-Za-z0-9._-]{0,63}",
                            re.IGNORECASE)
 _LEDGER_KEY = re.compile(_RELEASED_KEY.pattern + r"(?:/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?", re.IGNORECASE)
+_REPO = re.compile(r"[a-z0-9][a-z0-9._-]{0,99}/[a-z0-9._-]{1,100}")  # owner/repo as spec/scope.json writes it
 RETRY_S = 86400  # a result that is not "confirmed" is read again after a day
 FRESH_S = 2 * RETRY_S  # c1g2: a result older than this confirms no lowering
 _CONNECTION = http.client.HTTPSConnection  # tests replace it
@@ -138,6 +147,19 @@ def url_of(lookup_id: str) -> str:
     if source == "kev":
         return KEV_URL
     return (_GHSA_URL if source == "ghsa" else _OSV_URL) + quote(lookup_id, safe="")
+
+
+def repo_url(lookup_id: str, repo: str) -> str:
+    """The address of a vendor's own advisory (ai-tools-alerts#19tb): GitHub's entry for
+    the repository advisory ``lookup_id`` of ``repo``. ValueError unless the id is a GHSA
+    id as ``norm_id`` returns it and ``repo`` is ``owner/repo`` in lowercase with no part
+    that is ``.`` or ``..``. ``repo`` is never text of an event: ``_Run.repos`` takes it
+    from the scope file."""
+    if norm_id(lookup_id) != lookup_id or ruleset.source_of(lookup_id) != "ghsa":
+        raise ValueError("not a GHSA lookup id")
+    if not isinstance(repo, str) or not _REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+        raise ValueError("not a repository")
+    return f"{_REPO_API}{repo}/security-advisories/{quote(lookup_id, safe='')}"
 
 
 # ------------------------------------------------------------------ the request
@@ -300,6 +322,65 @@ def _kev_readings(entries: dict, cve: str) -> list:
             for e in entries.get(cve, [])] or [{"cve_id": cve, "name": None}]
 
 
+def _rating(obj) -> tuple:
+    """(severity word or None, CVSS vector or None) of a GitHub advisory entry, the
+    database's or a repository's: "unknown" is no word; the vector is the first of
+    version 3's, version 4's and the older ``cvss`` field's."""
+    severity = _is(obj.get("severity"), str, True)
+    vector = None
+    by_version = _is(obj.get("cvss_severities"), dict, True) or {}
+    for holder in (by_version.get("cvss_v3"), by_version.get("cvss_v4"), obj.get("cvss")):
+        text = _is(_is(holder, dict, True) or {}, dict).get("vector_string")
+        if _is(text, str, True) and vector is None:
+            vector = text
+    return None if severity == "unknown" else severity, vector
+
+
+def _patched(text) -> str | None:
+    """A repository advisory's ``patched_versions`` as a first patched version, or None
+    when it states no fix (null, empty, or the word "none"). The vendor types the field
+    freely, so it is taken only when it is one version ``versions`` reads; any other
+    text refuses the response (``_Bad``): a rule row that asks for a patch must not be
+    met by a sentence, nor a stop_using row because a real fix was unreadable."""
+    if text is None:
+        return None
+    text = _is(text, str).strip()
+    if not text or text.lower() == "none":
+        return None
+    if versions.parse(text) is None:
+        raise _Bad("patched_versions")
+    return text
+
+
+def _repo_reading(obj, lookup_id: str, repo: str) -> dict:
+    """The ``ghsa`` fields of an api.github.com/repos/<repo>/security-advisories response
+    (ai-tools-alerts#19tb). The response must say it is this advisory of this repository
+    (``ghsa_id``, ``url``) and that it is published, or withdrawn: a draft is not read.
+    ``type`` is null, since only the database states one, and ``repository`` is ``repo``,
+    so the ruleset reads it as the vendor's own for a product whose authority lists that
+    repository and as a source anyone can write for any other. The ids it names are not
+    returned: nothing is read on from a vendor's word."""
+    if _is(obj, dict).get("ghsa_id") != lookup_id:
+        raise _Bad("another advisory")
+    m = _REPO_URL.fullmatch(_is(obj.get("url"), str))
+    if m is None or f"{m.group(1)}/{m.group(2)}".lower() != repo or m.group(3) != lookup_id:
+        raise _Bad("url")
+    withdrawn = _is(obj.get("withdrawn_at"), str, True)
+    if _is(obj.get("state"), str) != "published" and withdrawn is None:
+        raise _Bad("state")
+    severity, vector = _rating(obj)
+    packages = []
+    for v in _is(obj.get("vulnerabilities"), list, True) or []:
+        pkg = _is(_is(v, dict).get("package"), dict)
+        packages.append({"ecosystem": _is(pkg.get("ecosystem"), str).lower(), "name": _is(pkg.get("name"), str),
+                         "range": _is(v.get("vulnerable_version_range"), str, True) or None,
+                         "first_patched": _patched(v.get("patched_versions"))})
+    cwes = {_is(c, str) for c in _is(obj.get("cwe_ids"), list, True) or []}
+    cwes |= {_is(_is(c, dict).get("cwe_id"), str) for c in _is(obj.get("cwes"), list, True) or []}
+    return {"ghsa_id": lookup_id, "type": None, "withdrawn_at": withdrawn, "repository": repo, "severity": severity,
+            "cvss_vector": vector, "cwes": sorted(cwes), "packages": ruleset.ordered(packages)}
+
+
 def _ghsa_reading(obj, lookup_id: str):
     """(fields, the ids the response names) of an api.github.com/advisories response."""
     if _is(obj, dict).get("ghsa_id") != lookup_id:
@@ -310,13 +391,7 @@ def _ghsa_reading(obj, lookup_id: str):
         if m is None or m.group(3) != lookup_id:
             raise _Bad("repository_advisory_url")
         repo = f"{m.group(1)}/{m.group(2)}".lower()
-    severity = _is(obj.get("severity"), str, True)
-    vector = None
-    by_version = _is(obj.get("cvss_severities"), dict, True) or {}
-    for holder in (by_version.get("cvss_v3"), by_version.get("cvss_v4"), obj.get("cvss")):
-        text = _is(_is(holder, dict, True) or {}, dict).get("vector_string")
-        if _is(text, str, True) and vector is None:
-            vector = text
+    severity, vector = _rating(obj)
     packages = []
     for v in _is(obj.get("vulnerabilities"), list, True) or []:
         pkg = _is(_is(v, dict).get("package"), dict)
@@ -325,7 +400,7 @@ def _ghsa_reading(obj, lookup_id: str):
                          "first_patched": _is(v.get("first_patched_version"), str, True) or None})
     fields = {"ghsa_id": lookup_id, "type": _is(obj.get("type"), str, True),
               "withdrawn_at": _is(obj.get("withdrawn_at"), str, True), "repository": repo,
-              "severity": None if severity == "unknown" else severity, "cvss_vector": vector,
+              "severity": severity, "cvss_vector": vector,
               "cwes": sorted({_is(_is(c, dict).get("cwe_id"), str) for c in _is(obj.get("cwes"), list, True) or []}),
               "packages": ruleset.ordered(packages)}
     named = [obj.get("cve_id")] + [i.get("value") for i in _is(obj.get("identifiers"), list, True) or []
@@ -899,6 +974,12 @@ class _Run:
         self.stated: dict | None = None  # swfe: ``ranges`` and ``whole`` of the thread last judged
         self.how = "none"  # nx25: what the last ``_get`` met: see there
         self.missed: set = set()  # nx25: the GHSA and MAL ids whose read the budget did not make
+        # 19tb: the GHSA ids the database answered 404 for in this run; the second pass's own
+        # count; and what a repository answered, (id, repo) -> record or None. None of it is
+        # stored, and none is in ``memo``: an alias is judged by the database's answer alone.
+        self.absent: set = set()
+        self.repo_requests = 0
+        self.repo_memo: dict = {}
 
     def spent(self) -> bool:
         """The run's 30 seconds are over."""
@@ -916,7 +997,57 @@ class _Run:
         self.requests += 1
         return min(TIMEOUT, left)
 
-    def _get(self, url, etag, source):
+    def _spend_repo(self) -> float | None:
+        """Count one repository request (19tb) and give its timeout, or None when the
+        second pass's requests or the run's seconds are used up. It takes none of the
+        first pass's requests and ends no thread's turn."""
+        left = RUN_SECONDS - (self.clock() - self.start)
+        if self.repo_requests >= MAX_REPO_FETCHES or left <= 0:
+            return None
+        self.repo_requests += 1
+        return min(TIMEOUT, left)
+
+    def repos(self, t) -> tuple:
+        """The repositories a thread's first id is asked of (19tb): for a GHSA first id,
+        those ``spec/scope.json`` lists as an advisory location of a product the thread is
+        judged as (``Ruleset.repositories``), sorted. Never a repository an event names.
+        With more than MAX_REPOS none: which ones a member reads depends on the thread alone."""
+        if ruleset.source_of(t.first) != "ghsa":
+            return ()
+        found = sorted({r for name in t.scope.values() if name is not None for r in self.rs.repositories(name)})
+        return tuple(found) if len(found) <= MAX_REPOS else ()
+
+    def vendor(self, t) -> dict | None:
+        """The record of the vendor's own advisory for a thread whose first id the database
+        answered 404 for in this run (19tb), or None: no such answer, no repository, no
+        request left, or no 200 that arrived whole, parsed strictly and is a reading the
+        ruleset accepts. Its repositories are asked in order and the first record ends
+        the read; an answer is kept for the run per (id, repository). Nothing is stored
+        and no ETag is sent: each read asks for the body."""
+        if t.first not in self.absent:
+            return None
+        for repo in self.repos(t):
+            key = (t.first, repo)
+            if key not in self.repo_memo:
+                try:
+                    url = repo_url(t.first, repo)
+                except ValueError:  # a scope file with a repository this reader does not ask: none is read
+                    return None
+                got = self._get(url, None, "ghsa", self._spend_repo)
+                if self.how == "cut":
+                    return None  # no request was made: nothing is known, and nothing kept
+                rec = None
+                if got is not None:
+                    try:
+                        rec = _record(self.rs, "ghsa", [_repo_reading(got[2], t.first, repo)], [], None, self.now)
+                    except (_Bad, ruleset.RulesetError, TypeError, AttributeError):
+                        rec = None
+                self.repo_memo[key] = rec
+            if self.repo_memo[key] is not None:
+                return self.repo_memo[key]
+        return None
+
+    def _get(self, url, etag, source, spend=None):
         """(status, etag, decoded body or None) or None on any failure.
 
         ``how`` (nx25) says what was met. ``cut``: no request was made, the run's budget
@@ -926,7 +1057,7 @@ class _Run:
         does not parse, or a 4xx other than 403, 404, 408 and 429. ``none``: no answer
         (a timeout, a network or TLS error, a redirect, 403, 408, 429, 5xx). Whoever
         chooses an id can arrange ``absent`` and ``refused``, never ``none``."""
-        timeout = self._spend()
+        timeout = (spend or self._spend)()
         self.how = "cut" if timeout is None else "none"
         if timeout is None:
             return None
@@ -1019,12 +1150,14 @@ class _Run:
                 self.missed.add(lookup_id)
             else:
                 self.cache["tried"][lookup_id] = [self.now, how]
+            if how == "absent" and source == "ghsa":
+                self.absent.add(lookup_id)  # 19tb: ``vendor`` may ask its repository, after every read of this pass
         if rec is not None:
             sources[lookup_id] = rec
         self.memo[lookup_id] = rec
         return rec
 
-    def thread(self, t: _Target, known_cves) -> dict:
+    def thread(self, t: _Target, known_cves, first: dict | None = None) -> dict:
         """{product key: result} for one thread.
 
         Which other ids are the same advisory is the source's word, never the
@@ -1045,7 +1178,9 @@ class _Run:
         (``_Target.asked``): there every listed alias counts, at most MAX_ALIASES of
         them, each read with a record in this run, and a 404 is a failed read."""
         self.stated = None
-        first = self.read(t.first, known_cves)
+        # 19tb: ``first`` given is the vendor's own advisory (``vendor``), for a GHSA first id
+        # the database lacks. It is no authority about other ids, so nothing else is read.
+        first = first if first is not None else self.read(t.first, known_cves)
         if first is None:
             return {p: t.judge(p, [], False, self.rs) for p in t.products}
         from_kev = ruleset.source_of(t.first) == "kev"
@@ -1265,9 +1400,11 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
     known = {i for t in waiting for i in [t.first, *cache["sources"].get(t.first, {}).get("names", [])]
              if ruleset.source_of(i) == "kev"}
     job = _Run(cache, rs, fetch, now, clock, start)
+    took = []  # 19tb: the threads this pass read, in its order
     for t in waiting:
         if job.spent():
             break
+        took.append(t)
         asked = job.requests
         products = job.thread(t, known)
         if job.exhausted:
@@ -1297,6 +1434,22 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
             break
         kept = _settled(results.get(t.key), products, t.key in again)
         results[t.key] = _entry(now, kept, job.stated, results.get(t.key), kept is products)
+    # 19tb: the second pass. A GHSA first id the database answered 404 for is asked of the
+    # vendor's repository, after every request above and with its own count, so none of
+    # them is displaced or delayed. A thread it reads gets that read's result in place of
+    # ``unread``; one it does not reach is asked again next run, as any unread thread is.
+    # They take turns: the pass starts MAX_REPO_FETCHES further on with each hour, so threads
+    # whose repository read fails every run (a signer can post five such) keep no other waiting.
+    asking = [t for t in took if t.first in job.absent and job.repos(t)]
+    turn = (now // 3600 * MAX_REPO_FETCHES) % len(asking) if asking else 0
+    for t in asking[turn:] + asking[:turn]:
+        if clock() - start >= RUN_SECONDS:
+            break
+        rec = job.vendor(t)
+        if rec is not None:
+            products = job.thread(t, known, first=rec)
+            kept = _settled(results.get(t.key), products, t.key in again)
+            results[t.key] = _entry(now, kept, job.stated, results.get(t.key), kept is products)
     live = [_Target(adv) for adv in current if adv.posted_by == BOT and norm_id(adv.id) is not None]
     keys = {t.key for t in live}
     ids = {i for t in live for i in t.ids()}

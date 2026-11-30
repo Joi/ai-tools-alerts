@@ -53,6 +53,7 @@ _GHSA = re.compile(r"GHSA(?:-[0-9a-z]{4}){3}")
 _OSV = re.compile(r"[A-Za-z][A-Za-z0-9]{0,15}-[A-Za-z0-9][A-Za-z0-9._:-]{0,95}")
 _CWE = re.compile(r"CWE-[0-9]{1,6}")
 _REPOSITORY = re.compile(r"[a-z0-9][a-z0-9._-]{0,99}/[a-z0-9._-]{1,100}")
+_AUTHORITY_REPO = re.compile(r"github\.com/(" + _REPOSITORY.pattern + r")/")  # an authority prefix that is one repository
 # A registry as the source names it, in lowercase: "npm", "crates.io", "debian:12", "github actions".
 _ECOSYSTEM = re.compile(r"[a-z0-9](?:[a-z0-9 .:-]{0,62}[a-z0-9.])?|")
 _METRIC = re.compile(r"[A-Z]{1,3}:[A-Za-z]{1,12}")
@@ -439,6 +440,17 @@ class Ruleset:
         if type(product) is not str:
             return frozenset()
         return frozenset({product}) if product in self.products() else frozenset(self._former.get(product, ()))
+
+    def repositories(self, product) -> tuple[str, ...]:
+        """The GitHub repositories, ``owner/repo`` in lowercase and sorted, that are an
+        advisory location of ``product`` (ai-tools-alerts#19tb): for each scope product
+        the name stands for (``stands_for``), each of its authority prefixes of the exact
+        form ``github.com/<owner>/<repo>/``. They are the repositories whose advisory
+        ``vendor_own`` reads as the vendor's own, which compares the same strings. None
+        for a name that stands for nothing."""
+        names = self.stands_for(product)
+        found = (_AUTHORITY_REPO.fullmatch(a) for e in self._index.values() if e.name in names for a in e.authority or ())
+        return tuple(sorted({m.group(1) for m in found if m is not None and m.group(1).split("/")[1] not in (".", "..")}))
 
     def lowers(self, source, fields) -> bool:
         """Whether this reading, for a product it does not name, may justify a

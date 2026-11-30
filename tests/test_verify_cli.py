@@ -13,7 +13,7 @@ from aitools_alerts.inventory import Installed, Inventory
 from aitools_alerts.notify import SendResult
 from aitools_alerts.schema import Action, Product
 from mirror_helpers import Mirror, advisory
-from test_verify import CVE, G1, G2, KEV_CC, SENTINEL, TRUNCATED, Net, ghsa, gurl, kev
+from test_verify import CVE, G1, G2, KEV_CC, SENTINEL, TRUNCATED, Net, ghsa, gurl, kev, vurl
 
 ROOT = Path(__file__).parents[1]
 
@@ -77,11 +77,11 @@ def test_only_run_and_verify_read_a_source(feed, monkeypatch, capsys):
         cli.main(argv)
         assert n.calls == [], argv
     cli.main(["run"])
-    assert n.urls == [gurl(G1)]
+    assert n.urls == [gurl(G1), vurl(G1)]  # 19tb: the database, then the vendor's repository
     cli.main(["verify"])
-    assert n.urls == [gurl(G1)] * 2  # a 404 is asked again
+    assert n.urls == [gurl(G1), vurl(G1)] * 2  # a 404 is asked again
     cli.main(["run", "--quiet"])
-    assert len(n.calls) == 3
+    assert len(n.calls) == 6
 
 
 def test_the_shipped_hook_runs_json_and_the_hourly_jobs_do_not():
@@ -100,10 +100,10 @@ def test_off_reads_nothing_and_matched_reads_only_what_is_installed(feed, monkey
     assert n.calls == [] and not (config.state_dir() / verify.FILE).exists()
     feed([bot(), other])  # the default: matched
     cli.main(["run"])
-    assert n.urls == [gurl(G1)]
+    assert n.urls == [gurl(G1), vurl(G1)]
     feed([bot(), other], 'verify = "all"\n')
     cli.main(["run"])
-    assert sorted(n.urls) == sorted([gurl(G1), gurl(G1), gurl(G2)])
+    assert sorted(n.urls) == sorted([gurl(G1), vurl(G1)] * 2 + [gurl(G2), vurl(G2, "git/git")])
 
 
 @pytest.mark.parametrize("text, ok", [('verify = "matched"', True), ('verify = "all"', True), ('verify = "off"', True),
@@ -130,7 +130,7 @@ def test_a_failed_read_changes_nothing_the_member_is_shown(feed, monkeypatch, ca
     path.write_text(path.read_text().replace('verify = "off"\n', ""))  # the same feed, the check turned on
     n = use(monkeypatch, Net().set(gurl(G1), answer))
     cli.main(["verify"])  # a read fails
-    assert len(n.calls) == 1
+    assert n.urls == [gurl(G1)] + ([vurl(G1)] if answer == 404 else [])  # 19tb: a 404 asks the vendor's repository too
     seen = config.state_dir() / "seen.json"
     seen.unlink()  # the first run notified; ask again as if it had not
     assert out_of(capsys, ["run"]) == off
