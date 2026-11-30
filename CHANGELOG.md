@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+A member's check now reads a vendor's own repository advisory when GitHub's advisory database has no entry for it (ai-tools-alerts#19tb). Member's CLI only. No wire format, schema, manifest, ruleset, scope file or cache change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. The poster is unchanged.
+
+What was wrong. Twelve open alerts whose first id is a GHSA id (five for MCP Inspector, six for `mcp-server-git`, one for OpenClaw) come from an advisory the vendor published in its own repository and GitHub's database does not hold. `api.github.com/advisories/<id>` answers 404 for each, so the check had no source and called every one of them not verified, for good.
+
+What changed.
+
+- After its usual reads, `aitools-alerts run` and `verify` ask `api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>` for an alert whose first id the database answered 404 for. The repository is the one `spec/scope.json` lists for the alert's product, never one a post names. At most five such requests a run, after the ten the check makes today and inside the same 30 seconds; none of today's requests is displaced.
+- The response is read as the vendor's own advisory: it can confirm or contradict the alert for a product whose scope entry lists that repository, and says nothing about any other product. It must be the advisory asked for, of the repository asked, and published; a patched version that is not one readable version refuses the whole response. Nothing it says is stored.
+- With the twelve live advisories as a test fixture: seven alerts are confirmed at high. Five stay not verified, now for another reason: the vendor's fields (no CWE stated, or one no rule lists) give notice, and the alert's high rests on a reading of the advisory's text, which no program can check. The README says so.
+- The README also says what `Upstream severity:` in a post is: the vendor's own rating, printed and never the alert's level.
+
+A member needs this release for the new results. A member on v0.7.0 or earlier keeps `not verified` for these alerts and sees them at their level, as today.
+
 ## 0.7.0 — 2026-11-29
 
 Fourteen alerts posted under an id of the form `<CVE or GHSA id>:owner/repository` are judged again, and a member's check reads them (ai-tools-alerts#xm9j). Poster and member's CLI. No wire format, schema, manifest, ruleset, scope file, ledger or journal changes, so the trust root, the ruleset pin and the checkpoint key certificate stay as they were. A member on v0.1.8 to v0.6.0 keeps seeing these alerts at their level with no result from the source check; this release gives that result. A rollback is installing 0.6.0: the fourteen go back to unjudged, and replies already sent stand.

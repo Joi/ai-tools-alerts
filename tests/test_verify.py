@@ -24,6 +24,11 @@ def gurl(i):
     return "https://api.github.com/advisories/" + i
 
 
+def vurl(i, repo="anthropics/claude-code"):
+    """19tb: the vendor's own advisory, asked in a second pass after the database answered 404."""
+    return f"https://api.github.com/repos/{repo}/security-advisories/{i}"
+
+
 def ourl(i):
     return "https://api.osv.dev/v1/vulns/" + i
 
@@ -470,7 +475,9 @@ def test_every_failure_is_unknown_and_is_asked_again(tmp_path, name):
     go(tmp_path, [a], n)
     assert one(tmp_path, a) == ("unknown", "unread")
     go(tmp_path, [a], n)
-    assert n.urls == [gurl(G1)] * 2
+    # 19tb: after a 404 the vendor's repository is asked too, in a second pass (404 here as well)
+    vendor = [vurl(G1)] if name == "404" else []
+    assert n.urls == ([gurl(G1)] + vendor) * 2
     n.set(gurl(G1), ghsa())
     go(tmp_path, [a], n)
     assert one(tmp_path, a) == ("confirmed", "match")
@@ -486,9 +493,10 @@ def test_a_failed_read_never_falls_back_to_what_was_cached(tmp_path, name):
     n.set(gurl(G1), FAILURES[name])
     go(tmp_path, [a, raised], n, wanted=[raised])
     assert one(tmp_path, raised) == ("unknown", "unread")
-    assert n.calls[-1][1] == '"e1"'
+    asked = [c for c in n.calls if c[0] == gurl(G1)]  # 19tb: after a 404 the vendor's repository is asked as well
+    assert asked[-1][1] == '"e1"' and [c[1] for c in n.calls if c[0] == vurl(G1)] == ([None] if name == "404" else [])
     go(tmp_path, [raised], n)
-    assert len(n.calls) == 3 and one(tmp_path, raised) == ("unknown", "unread")
+    assert len([c for c in n.calls if c[0] == gurl(G1)]) == 3 and one(tmp_path, raised) == ("unknown", "unread")
 
 
 def test_with_one_read_failed_nothing_is_confirmed(tmp_path):
@@ -539,10 +547,12 @@ def test_ten_thousand_alerts_make_at_most_ten_requests(tmp_path):
     advs = many_ghsa(10_000)
     n = Net()
     go(tmp_path, advs, n)
-    assert len(n.calls) == verify.MAX_FETCHES == 10
+    # 19tb: ten as before, then the second pass's five for vendors' repositories
+    assert len(n.calls) == verify.MAX_FETCHES + verify.MAX_REPO_FETCHES == 15
+    assert all(u.startswith(gurl("")) for u in n.urls[:10]) and all(u.startswith(vurl("")) for u in n.urls[10:])
     n2 = Net()
     go(tmp_path, advs, n2)  # the next run goes on with threads not tried yet
-    assert len(n2.calls) == 10 and not set(n.urls) & set(n2.urls)
+    assert len(n2.calls) == 15 and not set(n.urls) & set(n2.urls)
 
 
 class Clock:
@@ -568,7 +578,7 @@ def test_limits_per_source(tmp_path):
     n = net((verify.KEV_URL, KEV_CC))
     go(tmp_path, [adv(id=CVE, level="critical"), adv(id=G1, title="g"), adv(id="MAL-2026-1", title="m")], n)
     assert {u: lim for u, _, lim, _ in n.calls} == {verify.KEV_URL: 8 << 20, gurl(G1): 256 << 10,
-                                                    ourl("MAL-2026-1"): 256 << 10}
+                                                    ourl("MAL-2026-1"): 256 << 10, vurl(G1): 256 << 10}
 
 
 # ------------------------------------------------------------------ the cache
@@ -619,11 +629,11 @@ def test_waiting_threads_go_highest_level_first_then_longest_untried(tmp_path):
     lo, hi = adv(id=G1, level="notice"), adv(id=G2, level="critical", title="hi")
     n = Net()
     go(tmp_path, [lo, hi], n)
-    assert n.urls == [gurl(G2), gurl(G1)]
+    assert n.urls == [gurl(G2), gurl(G1), vurl(G2), vurl(G1)]  # 19tb: the second pass keeps the order
     newer = adv(id=G3, level="notice", title="newer")
     n2 = Net()
     go(tmp_path, [lo, newer], n2, now=NOW + 5)
-    assert n2.urls == [gurl(G3), gurl(G1)]  # never tried comes before tried
+    assert n2.urls == [gurl(G3), gurl(G1), vurl(G3), vurl(G1)]  # never tried comes before tried
 
 
 @pytest.mark.parametrize("etag", ['"a"b"', '"line\nbreak"', '"' + "x" * 200 + '"', "bare", 7, f'"{SENTINEL} x"'])
@@ -717,7 +727,7 @@ def test_only_wanted_relay_bot_threads_are_read(tmp_path):
     cur = advisory(id=G3, posted_by="curator")
     n = Net()
     go(tmp_path, [a, b, cur], n, wanted=[a, cur])
-    assert n.urls == [gurl(G1)]
+    assert n.urls == [gurl(G1), vurl(G1)]
     assert verify.result_for(cur, verify.load(tmp_path)) is None
     assert res(tmp_path, b)[K()]["why"] == "unread"
 

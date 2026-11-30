@@ -1,0 +1,421 @@
+"""The member's check reads a vendor's own repository advisory (ai-tools-alerts#19tb).
+
+For a GHSA first id that GitHub's advisory database answers 404 for, a second pass asks
+``api.github.com/repos/<owner>/<repo>/security-advisories/<id>`` of the repositories the
+scope file lists for the thread's products. Every response here is invented, except the
+fixture of ``test_the_live_threads``, which is twelve real ones cut to the fields read."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from aitools_alerts import ruleset, schema, verify
+from aitools_alerts.schema import Product, Source
+from mirror_helpers import advisory
+from test_verify import (CC, CVE, G1, G2, KEV_CC, NOW, REAL_FETCH, SENTINEL, FakeResponse, K, Net, adv, fake_connection,
+                         ghsa, go, gurl, net, one, res)
+
+CC_REPO = "anthropics/claude-code"
+AV_N = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+
+
+def rurl(repo, i):
+    return f"https://api.github.com/repos/{repo}/security-advisories/{i}"
+
+
+def repo_adv(i=G1, repo=CC_REPO, pkgs=(CC,), cwes=("CWE-78",), patched="9.9.9", cve=None, **over):
+    """An api.github.com/repos/<repo>/security-advisories response. The default is one
+    the ruleset reads as high for Claude Code."""
+    obj = {"ghsa_id": i, "cve_id": cve, "url": rurl(repo, i), "html_url": f"https://{SENTINEL}-r1/",
+           "summary": f"{SENTINEL}-r2", "description": f"{SENTINEL}-r3", "severity": "high", "state": "published",
+           "author": {"login": f"{SENTINEL}-r4"}, "published_at": "2026-11-01T00:00:00Z", "withdrawn_at": None,
+           "identifiers": [{"type": "GHSA", "value": i}] + ([{"type": "CVE", "value": cve}] if cve else []),
+           "cvss_severities": {"cvss_v3": {"vector_string": AV_N, "score": 9.8}, "cvss_v4": {"vector_string": None, "score": None}},
+           "cvss": {"vector_string": AV_N, "score": 9.8},
+           "cwes": [{"cwe_id": c, "name": f"{SENTINEL}-r5"} for c in cwes], "cwe_ids": list(cwes),
+           "vulnerabilities": [{"package": {"ecosystem": e, "name": n}, "vulnerable_version_range": "< 9.9.9",
+                                "patched_versions": patched, "vulnerable_functions": [f"{SENTINEL}-r6"]} for e, n in pkgs]}
+    obj.update(over)
+    return obj
+
+
+def repo_calls(n):
+    return [u for u in n.urls if "/repos/" in u]
+
+
+# ------------------------------------------------------------------ the address and the repository
+
+def test_repo_url_builds_the_one_shape():
+    assert verify.repo_url(G1, CC_REPO) == "https://api.github.com/repos/anthropics/claude-code/security-advisories/" + G1
+
+
+@pytest.mark.parametrize("i, repo", [
+    (CVE, CC_REPO), ("MAL-2026-1", CC_REPO), (G1.upper(), CC_REPO), (G1 + ":claude-code", CC_REPO), (None, CC_REPO),
+    (G1, "Anthropics/claude-code"), (G1, "anthropics/.."), (G1, "anthropics/."), (G1, "a/b/c"), (G1, "anthropics"),
+    (G1, "anthropics/claude%2fcode"), (G1, "anthropics/x?y"), (G1, "anthropics/x#y"), (G1, "anthropics/x y"),
+    (G1, "../advisories"), (G1, "-a/b"), (G1, None), (G1, 7), (G1, "anthropics/claude-code\n"),
+])
+def test_repo_url_refuses_any_other_id_or_repository(i, repo):
+    with pytest.raises(ValueError):
+        verify.repo_url(i, repo)
+
+
+def test_the_repositories_are_the_scope_file_s():
+    rs = ruleset.load()
+    assert rs.repositories("Claude Code") == (CC_REPO,)  # not anthropic.com/, which is no repository
+    assert rs.repositories("Docker") == ("docker/cli", "moby/moby")
+    assert rs.repositories("containerd") == ("containerd/containerd",)  # a component's own, not its entry's
+    assert rs.repositories("Cursor") == ()
+    assert rs.repositories("MCP servers and clients") == ("modelcontextprotocol/servers",)  # a former name
+    assert rs.repositories("no such product") == () and rs.repositories(None) == ()
+    for name in rs.products():  # every one is a repository the ruleset would call the vendor's own
+        entry = next(e for e in rs._index.values() if e.name == name)
+        assert all(f"github.com/{r}/" in entry.authority and verify.repo_url(G1, r) for r in rs.repositories(name))
+
+
+def test_default_fetch_takes_the_repository_address(monkeypatch):
+    log = fake_connection(monkeypatch, FakeResponse(headers={"Content-Length": "2"}))
+    assert REAL_FETCH(rurl(CC_REPO, G1), None, 1000, 1)[2] == b"{}"
+    assert log[1][:2] == ("GET", f"/repos/{CC_REPO}/security-advisories/{G1}") and "If-None-Match" not in log[1][2]
+
+
+# ------------------------------------------------------------------ when it is asked
+
+def test_a_thread_the_database_lacks_is_confirmed_from_the_vendor_s_repository(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match")
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)]
+    assert all(c[1] is None and c[2] == verify.LIMITS["ghsa"] for c in n.calls)
+
+
+def test_the_database_s_entry_wins(tmp_path):
+    a = adv()
+    n = net((gurl(G1), ghsa()), (rurl(CC_REPO, G1), repo_adv(withdrawn_at="2026-11-02T00:00:00Z")))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match") and n.urls == [gurl(G1)]
+
+
+@pytest.mark.parametrize("answer", [403, 429, 500, 301, TimeoutError(), b"{", ghsa(G2)])
+def test_only_a_404_from_the_database_asks_the_repository(tmp_path, answer):
+    a = adv()
+    n = net((gurl(G1), answer), (rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unread") and n.urls == [gurl(G1)]
+
+
+def test_an_alias_and_a_cve_first_id_ask_no_repository(tmp_path):
+    a = adv(id=CVE, aliases=[G1], level="critical")
+    n = net((verify.KEV_URL, KEV_CC), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+    go(tmp_path, [a], n)
+    assert repo_calls(n) == [] and set(n.urls) == {verify.KEV_URL, gurl(G1)}
+
+
+def test_a_product_with_no_repository_asks_none(tmp_path):
+    a = adv(products=("Cursor",))
+    n = Net()
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1)] and one(tmp_path, a, "Cursor") == ("unknown", "unread")
+
+
+def test_two_repositories_are_asked_in_order_and_the_first_record_ends_the_read(tmp_path):
+    a = adv(products=("Docker",))
+    n = net((rurl("moby/moby", G1), repo_adv(repo="moby/moby", pkgs=(("go", "github.com/moby/moby"),))))
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1), rurl("docker/cli", G1), rurl("moby/moby", G1)]
+    assert one(tmp_path, a, "Docker") == ("unknown", "reading")  # the vendor names it, at notice: an out product
+    b = adv(id=G2, products=("Docker",))
+    n = Net()
+    go(tmp_path, [b], n)
+    assert n.urls == [gurl(G2), rurl("docker/cli", G2), rurl("moby/moby", G2)]
+    assert one(tmp_path, b, "Docker") == ("unknown", "unread")
+
+
+def test_with_more_repositories_than_are_read_none_is_asked(tmp_path):
+    a = adv(products=("Docker", "Rust"))  # four repositories
+    n = Net()
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1)]
+
+
+def test_no_url_of_an_event_is_requested(tmp_path):
+    evil = "https://github.com/attacker/claude-code/security/advisories/" + G1
+    a = adv(sources=[Source(evil, None), Source("https://github.com/anthropics/../attacker/x/security/advisories/" + G1, None),
+                     Source(f"https://api.github.com/repos/attacker/x/security-advisories/{G1}", None)],
+            title=f"see {evil}", aliases=[evil, "attacker/x"])
+    n = net((rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)]
+    assert rurl(CC_REPO, G1) == verify.repo_url(G1, ruleset.load().repositories("Claude Code")[0])
+
+
+# ------------------------------------------------------------------ a failed read is unknown
+
+BAD = {
+    "404": 404, "403": 403, "429": 429, "500": 500, "301": 301, "timeout": TimeoutError(SENTINEL),
+    "oversize": b" " * ((256 << 10) + 1), "bad json": b'{"ghsa_id": ', "duplicate key": b'{"ghsa_id": 1, "ghsa_id": 2}',
+    "a list": [], "another id": repo_adv(G2), "another repository": repo_adv(repo="attacker/claude-code"),
+    "another id in the url": repo_adv(url=rurl(CC_REPO, G2)), "no url": repo_adv(url=None),
+    "a page url": repo_adv(url=f"https://github.com/{CC_REPO}/security/advisories/{G1}"),
+    "draft": repo_adv(state="draft"), "closed": repo_adv(state="closed"), "no state": repo_adv(state=None),
+    "a sentence for a patch": repo_adv(patched="upgrade soon"), "a range for a patch": repo_adv(patched=">= 2.0"),
+    "two patches": repo_adv(patched="1.0, 2.0"), "a number for a patch": repo_adv(patched=2),
+    "a cwe that is none": repo_adv(cwe_ids=["CWE-78", "x"]), "a withdrawal that is no time": repo_adv(withdrawn_at="yes"),
+    "a severity of another kind": repo_adv(severity="extreme"), "a vector cut short": repo_adv(
+        cvss_severities={"cvss_v3": {"vector_string": "CVSS:3.1/AV:N"}}),
+}
+
+
+@pytest.mark.parametrize("name", BAD)
+def test_every_failure_of_the_repository_read_is_unknown_and_is_asked_again(tmp_path, name):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), BAD[name]))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unread")
+    go(tmp_path, [a], n, now=NOW + 3600)
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)] * 2
+    n.set(rurl(CC_REPO, G1), repo_adv())
+    go(tmp_path, [a], n, now=NOW + 7200)
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+def test_a_repository_named_in_another_case_is_this_repository(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv(url=rurl("Anthropics/Claude-Code", G1))))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+# ------------------------------------------------------------------ what the vendor's fields give
+
+@pytest.mark.parametrize("patched", [None, "", "  ", "None", "none"])
+def test_no_patched_version_is_no_fix(tmp_path, patched):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv(patched=patched)))
+    go(tmp_path, [a], n)
+    r = res(tmp_path, a)[K()]
+    assert (r["result"], r["why"], r["source"]) == ("unknown", "reading", "notice")  # the high row asks for a patch
+
+
+def test_fields_that_give_less_than_the_level_neither_confirm_nor_contradict(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv(cwes=())))
+    go(tmp_path, [a], n)
+    r = res(tmp_path, a)[K()]
+    assert (r["result"], r["why"], r["source"]) == ("unknown", "reading", "notice")
+    b = adv(level="notice")
+    go(tmp_path, [b], n)
+    assert one(tmp_path, b) == ("confirmed", "match")
+
+
+def test_fields_that_give_more_than_the_level_contradict(tmp_path):
+    a = adv(actions=[schema.Action("stop_using", "Claude Code", None)])
+    n = net((rurl(CC_REPO, G1), repo_adv(cwes=("CWE-506",), patched=None)))
+    go(tmp_path, [a], n)
+    r = res(tmp_path, a)[K()]
+    assert (r["result"], r["why"], r["source"]) == ("contradicted", "below-source", "critical")
+
+
+def test_an_advisory_the_vendor_withdrew(tmp_path):
+    n = net((rurl(CC_REPO, G1), repo_adv(withdrawn_at="2026-11-02T00:00:00Z", state="withdrawn")))
+    a, b = adv(), adv(level="notice")
+    go(tmp_path, [a, b], n)
+    assert one(tmp_path, a) == ("contradicted", "unsupported") and one(tmp_path, b) == ("confirmed", "withdrawn")
+
+
+def test_an_advisory_that_names_none_of_the_thread_s_products_settles_nothing(tmp_path):
+    """Never ``unsupported``: a vendor advisory whose packages this reader's scope file
+    does not bind must not put a true alert at notice or count against the poster's key."""
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv(pkgs=(("npm", "@anthropic-ai/some-other-package"),))))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unauthoritative")
+    b = adv(level="notice")
+    go(tmp_path, [b], n)
+    assert one(tmp_path, b) == ("unknown", "unauthoritative")
+
+
+def test_another_vendor_s_product_in_the_advisory_is_not_the_vendor_s_own(tmp_path):
+    """The repository has the say for the product whose authority lists it, and for no other."""
+    a = adv(products=("Claude Code", "OpenClaw"))
+    n = net((rurl(CC_REPO, G1), repo_adv(pkgs=(("npm", "openclaw"),))), (rurl("openclaw/openclaw", G1), 404))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a, "OpenClaw") == ("unknown", "unauthoritative")
+    assert one(tmp_path, a) == ("unknown", "unauthoritative")
+
+
+def test_the_ids_a_vendor_names_are_not_read_on(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv(cve=CVE)), (verify.KEV_URL, KEV_CC))
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)] and one(tmp_path, a) == ("confirmed", "match")
+    assert CVE not in (tmp_path / verify.FILE).read_text()
+
+
+def test_a_thread_under_a_former_name(tmp_path):
+    a = adv(id=G1 + ":mcp-server", aliases=[G1], products=(("MCP servers and clients", "mcp"),))
+    repo = "modelcontextprotocol/servers"
+    n = net((rurl(repo, G1), repo_adv(repo=repo, pkgs=(("pip", "mcp-server-git"),))))
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1), rurl(repo, G1)]
+    assert res(tmp_path, a)[K("MCP servers and clients", "mcp")]["result"] == "confirmed"
+
+
+# ------------------------------------------------------------------ nothing of today's reads changes
+
+def many(count, start=0):
+    ids = [f"GHSA-{i:04d}-aaaa-aaaa".replace("0", "g").replace("1", "h") for i in range(start, start + count)]
+    return ids, [adv(id=i, title=i) for i in ids]
+
+
+def test_the_first_pass_s_requests_come_first_and_lose_none(tmp_path):
+    """Five threads the database lacks take no request from a sixth it holds."""
+    ids, advs = many(6)
+    n = net((gurl(ids[5]), ghsa(ids[5])))
+    go(tmp_path, advs, n)
+    assert sorted(n.urls[:6]) == sorted(gurl(i) for i in ids)  # every database request, before any repository's
+    assert sorted(n.urls[6:]) == sorted(rurl(CC_REPO, i) for i in ids[:5])
+    assert one(tmp_path, advs[5]) == ("confirmed", "match")
+
+
+def test_the_second_pass_has_its_own_five_requests(tmp_path):
+    ids, advs = many(12)
+    n = Net()
+    for i in ids:
+        n.set(rurl(CC_REPO, i), repo_adv(i))
+    go(tmp_path, advs, n)
+    assert len(n.urls) == verify.MAX_FETCHES + verify.MAX_REPO_FETCHES == 15
+    assert all("/repos/" not in u for u in n.urls[:10]) and len(repo_calls(n)) == 5
+    assert [one(tmp_path, a)[0] for a in advs].count("confirmed") == 5
+    for hour in (1, 2):
+        before = len(n.urls)
+        go(tmp_path, advs, n, now=NOW + 3600 * hour)
+        assert len(n.urls) - before <= 15
+    assert [one(tmp_path, a) for a in advs] == [("confirmed", "match")] * 12
+
+
+class Clock:
+    def __init__(self, step):
+        self.t, self.step = 0.0, step
+
+    def __call__(self):
+        self.t += self.step
+        return self.t - self.step
+
+
+def test_no_repository_is_asked_once_the_run_s_seconds_are_over(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a], n, clock=Clock(verify.RUN_SECONDS / 4))  # the database's request fits, nothing after it
+    assert n.urls == [gurl(G1)]
+    cache = verify.load(tmp_path)
+    assert one(tmp_path, a) == ("unknown", "unread") and cache["results"][verify.state_key(a)]["at"] == NOW
+    assert cache["tried"][G1] == [NOW, "absent"]  # the thread had its turn, and the database's answer is kept
+
+
+def _shared(tmp_path, advs, repo_answer):
+    n = net((verify.KEV_URL, KEV_CC), (rurl(CC_REPO, G1), repo_answer))
+    go(tmp_path, advs, n)
+    cache = verify.load(tmp_path)
+    return n, {k: cache[k] for k in ("sources", "tried", "since", "counted")}
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_a_repository_answer_changes_nothing_for_a_thread_that_lists_the_id_as_an_alias(tmp_path, order):
+    """Criterion 6 and 7: an alias is judged by the database's answer alone, in either order
+    of the two threads, and the cache holds what a run with no repository answer holds."""
+    first = adv(title="g")  # G1 as a first id: the repository confirms it
+    second = adv(id=CVE, aliases=[G1], level="critical", title="c")  # G1 as an alias the database lacks
+    advs = [first, second][::1 if order == 0 else -1]
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    _, kept = _shared(tmp_path / "with", advs, repo_adv(cve=CVE))
+    _, bare = _shared(tmp_path / "without", advs, 404)
+    assert kept == bare and G1 not in kept["sources"] and kept["tried"][G1] == [NOW, "absent"]
+    assert one(tmp_path / "with", second) == one(tmp_path / "without", second) == ("confirmed", "match")
+    assert one(tmp_path / "with", first) == ("confirmed", "match") and one(tmp_path / "without", first) == ("unknown", "unread")
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_a_repository_answer_confirms_no_lowering_whose_alias_the_database_lacks(tmp_path, order):
+    """A published lowering needs every listed alias read whole from the database: a 404
+    there stays a failed read, whatever the repository answered for the same id."""
+    first = adv(title="g")
+    lowered = verify.at_level(adv(id=CVE, aliases=[G1], level="critical", title="c"), "high")
+    advs = [first, lowered][::1 if order == 0 else -1]
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    _, kept = _shared(tmp_path / "with", advs, repo_adv(cve=CVE))
+    _, bare = _shared(tmp_path / "without", advs, 404)
+    assert kept == bare
+    assert res(tmp_path / "with", lowered) == res(tmp_path / "without", lowered)
+    assert one(tmp_path / "with", lowered)[0] != "confirmed"
+
+
+def test_nothing_a_repository_says_is_stored_and_no_etag_is_kept(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), ('"r-1"', repo_adv(cwes=(), cve="CVE-2026-7777"))))
+    go(tmp_path, [a], n)
+    text = (tmp_path / verify.FILE).read_text()
+    assert SENTINEL not in text and "CVSS" not in text and "anthropic" not in text.lower() and "r-1" not in text
+    cache = json.loads(text)
+    assert cache["sources"] == {} and cache["tried"] == {G1: [NOW, "absent"]}
+    assert verify._well_formed(cache, ruleset.load().digest)
+    held = cache["results"][verify.state_key(a)]
+    assert held["ranges"] == {"Claude Code": [["<9.9.9", "9.9.9"]]} and held["whole"] is True
+    go(tmp_path, [a], n, now=NOW + verify.RETRY_S)  # ``reading`` is read again after a day
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)] * 2 and all(c[1] is None for c in n.calls)
+
+
+# ------------------------------------------------------------------ the twelve live threads
+
+LIVE = json.loads((Path(__file__).parent / "fixtures" / "verify" / "repository-advisories.json").read_text())
+# (thread id, product as posted, fixed version, result, why): the feed of 2026-11-30, every thread at high
+THREADS = [
+    ("GHSA-4fc4-wcmh-4g86:modelcontextprotocol/inspector", "MCP Inspector", "1.0.3", "unknown", "reading"),
+    ("GHSA-6x67-4w4w-9f3w:modelcontextprotocol/inspector", "MCP Inspector", "1.0.3", "unknown", "reading"),
+    ("GHSA-q978-78c7-phqw:modelcontextprotocol/inspector", "MCP Inspector", "2.12.0", "confirmed", "match"),
+    ("GHSA-vcc9-3xgm-p9v4:modelcontextprotocol/inspector", "MCP Inspector", "2.12.0", "unknown", "reading"),
+    ("GHSA-wmjf-2m46-2352:modelcontextprotocol/inspector", "MCP Inspector", "1.0.3", "unknown", "reading"),
+    ("GHSA-6hqx-gqrx-c5r2:mcp-server", "MCP servers and clients", "2026.11.11", "confirmed", "match"),
+    ("GHSA-87qg-cmw8-jc5m:mcp-server", "MCP servers and clients", "2026.11.18", "confirmed", "match"),
+    ("GHSA-8wv7-r664-7594:mcp-server", "MCP servers and clients", "2026.11.18", "unknown", "reading"),
+    ("GHSA-9vjp-x34c-xg6v:mcp-server", "MCP servers and clients", "2026.11.18", "confirmed", "match"),
+    ("GHSA-h2g3-rwxm-xfm3:mcp-server", "MCP servers and clients", "2026.11.18", "confirmed", "match"),
+    ("GHSA-pm7p-vphh-2cg7:mcp-server", "MCP servers and clients", "2026.11.18", "confirmed", "match"),
+    ("GHSA-pw3x-g8v8-fvj2:openclaw", "OpenClaw", None, "confirmed", "match"),
+]
+ECOSYSTEM = {"MCP Inspector": "mcp", "MCP servers and clients": "mcp", "OpenClaw": "openclaw"}
+
+
+def live_thread(key, name, fixed):
+    actions = [schema.Action("upgrade", name, fixed)] if fixed else []
+    return advisory(posted_by="relay-bot", id=key, aliases=[key.split(":")[0]], level="high", actions=actions,
+                    products=[Product(name, ECOSYSTEM[name], None, fixed)])
+
+
+def test_the_live_threads(tmp_path):
+    """The twelve GHSA-first threads of the feed whose advisory the database lacks: seven
+    are confirmed and five rest on a reading. At v0.7.0 all twelve are unread."""
+    advs = [live_thread(key, name, fixed) for key, name, fixed, _, _ in THREADS]
+    assert len(LIVE) == 12 and {a.id.split(":")[0] for a in advs} == {k.split()[1] for k in LIVE}
+    (tmp_path / "bare").mkdir()
+    go(tmp_path / "bare", advs, Net())  # no repository answers: what v0.7.0 finds
+    go(tmp_path / "bare", advs, Net(), now=NOW + 3600)
+    n = Net()
+    for key, body in LIVE.items():
+        repo, i = key.split()
+        n.set(rurl(repo, i), body)
+    (tmp_path / "live").mkdir()
+    for hour in range(3):  # twelve threads at five repository requests a run
+        before = len(n.urls)
+        go(tmp_path / "live", advs, n, now=NOW + 3600 * hour)
+        asked = n.urls[before:]
+        assert len([u for u in asked if "/repos/" not in u]) <= verify.MAX_FETCHES
+        assert len([u for u in asked if "/repos/" in u]) <= verify.MAX_REPO_FETCHES
+    for a, (_, name, _, result, why) in zip(advs, THREADS):
+        key = verify.pkey(a.products[0])
+        assert res(tmp_path / "bare", a)[key]["why"] == "unread"
+        got = res(tmp_path / "live", a)[key]
+        assert (got["result"], got["why"]) == (result, why), a.id
+        assert got["source"] == ("high" if result == "confirmed" else "notice")

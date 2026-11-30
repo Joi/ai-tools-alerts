@@ -38,9 +38,9 @@ Coordinator decision on the issue (c:xt74nt, 2026-11-30): the member's check rea
 2. With the twelve live responses above as fixtures cut to the fields read (no text of a response), the check gives the table's last column for each thread.
 3. No text of an event enters the new URL but the id `norm_id` accepted. The repository comes from the scope file. `test_no_url_of_an_event_is_requested` is extended to the new address and still passes with a hostile `sources` list.
 4. Every failure of the new read is `unknown`: a timeout, a 3xx, 403, 404, 429, 5xx, a body cut short, a parse error, a size overrun, a response that is another advisory, another repository's, not published, or whose patched version is text this reader cannot read as one version.
-5. The run's limits hold: at most `MAX_FETCHES` requests and `RUN_SECONDS` a run, the new request counted like any other.
-6. A thread whose first id GitHub's database does hold is read exactly as before: the same requests in the same order, the same results. So is every thread whose first id is a CVE.
-7. The cache file keeps its shape and version: a v0.7.0 reader reads a cache this reader wrote and the reverse.
+5. A run makes the requests it makes today, at most `MAX_FETCHES`, and after them at most `MAX_REPO_FETCHES` (5) repository requests, all inside `RUN_SECONDS`.
+6. Every request a run makes today it still makes, in the same order and before any repository request, in a mixed run too: five GHSA-first threads the database lacks do not take a request from a sixth thread. A thread whose first id GitHub's database holds, and every CVE-first thread, has the result it has today, also when a repository answered for an id it lists as an alias, in either order of the two threads, and for a published lowering.
+7. The cache file keeps its shape and version, and holds nothing a repository response said: `sources`, `tried`, `since` and `counted` are what the first pass alone wrote.
 8. `spec/ruleset.json`, `spec/scope.json` and `trust/` are unchanged: no signing step.
 9. The README names the fourth address, says when it is asked, and says why a check stays unknown for a thread whose vendor fields give less than its level and for a CVE that CISA does not list beside an advisory GitHub has not reviewed. It says what "Upstream severity" in a post is.
 10. `scripts/test-gate.sh` passes.
@@ -61,9 +61,13 @@ Only for a thread's first id, only when that id is a GHSA id, and only when this
 
 Not for an alias beside a CVE first id, and not for an id a first response names. An alias counts only when its own response is an authority about ids (`lowers`) and names the CVE; a repository reading is no such authority (below), so the request would buy nothing. A 404 for an alias stays the answer it is under nx25.
 
-`_Run.read(lookup_id, known_cves, repos=())` keeps its memo per id for the database's answer. The repository's answer is kept per `(id, repo)` in the run, so two threads with one first id ask once. Over the repositories in order: the first that gives a record ends the read. With no record, what the read met is the worst of the answers: `cut` (the budget ended before a request; the id is `missed`), `none`, `refused`, else `absent`. That is what `tried` records for the id, as for any other read.
+**A second pass, with its own allowance.** `verify.run` first reads every waiting thread exactly as it does today: the same order, the same requests, the same ten and the same 30 seconds, the same results stored. A GHSA-first thread the database lacks is `unread` at the end of that pass, as today. Then, in what is left of the 30 seconds, a second pass takes the threads of this run whose first id the database answered 404 for and that have a repository, in the order the first pass took them, and asks the repository. It has its own count, `MAX_REPO_FETCHES` (5) requests a run, and takes none of the ten. So no request of the first pass is displaced by a repository request and none waits behind one: a run makes at most fifteen requests in at most 30 seconds. A thread the second pass reads gets the result of that read in place of `unread`; one it does not reach, or whose repository read fails, keeps `unread` and is asked again next run, as any unread thread is.
 
-A repository record is stored in `sources` under the id with `etag` null: the next read asks the database first, which has no use for the repository's ETag. So the cache's shape and `VERSION` stay. A stored record is never a fallback for a failed read, as before.
+Why its own allowance and not what the ten leave over: an unread thread is asked again every run, so twelve such threads spend the first pass's ten on database 404s in every run and nothing would ever be left. With five a run the twelve are read in three runs.
+
+**Nothing of it is shared or stored.** The repository's answer is kept per `(id, repo)` inside the run, so two states of one first id ask once. It is not put in the run's memo of database answers, in `sources`, in `tried` or in `missed`: those are what the reads of an alias beside a CVE first id go by (`_aliases`, `_alias_state`, and "read whole" for a published lowering), and a repository record there would let an alias the database lacks count as read. So an alias is judged exactly as before whatever a repository answered for the same id in the same run. The cache keeps its shape and `VERSION`; no ETag of a repository response is kept, and each read asks for the body.
+
+Over a thread's repositories in order, the first that gives a record ends the read. With none, the thread stays as the first pass left it.
 
 ### The reading
 
@@ -80,7 +84,7 @@ A repository record is stored in `sources` under the id with `etag` null: the ne
 `fields` goes to `Ruleset.read("ghsa", fields)` through `_record`, unchanged. What follows from the ruleset as it is:
 
 - For a product the response's packages bind and whose authority lists the repository, the class is `ghsa-vendor`: a level by its fields, `lowers` true. `judge` then gives `confirmed` (`match`; at notice `withdrawn`), `contradicted` (`below-source`, `unsupported` when the vendor withdrew it, `above-source` for a critical) or `unknown` (`reading`).
-- The reading's own `lowers` (its authority about a product it does not name, and about which other ids are the same advisory) is false: `type` is null, so the row without a product is `ghsa-other`. So a repository advisory that names none of the thread's products leaves the thread `unknown`, `unauthoritative`, never `unsupported`: it puts nothing at notice and counts no strike against the poster's key. And the ids it names are not read on. A CVE id the vendor states is stored in `names` and nothing more.
+- The reading's own `lowers` (its authority about a product it does not name, and about which other ids are the same advisory) is false: `type` is null, so the row without a product is `ghsa-other`. So a repository advisory that names none of the thread's products leaves the thread `unknown`, `unauthoritative`, never `unsupported`: it puts nothing at notice and counts no strike against the poster's key. And the ids it names are not read on: a CVE id the vendor states starts no request and is not stored.
 - A package that binds a product of another repository's vendor gets `ghsa-other` for that product: notice at most, `lowers` false.
 
 ### What does not change
@@ -100,13 +104,24 @@ A repository record is stored in `sources` under the id with `etag` null: the ne
 
 ## Blast radius and rollback
 
-Member CLI only: `aitools_alerts/verify.py`, one method on `ruleset.Ruleset`, tests, README, `spec/wire.md` prose, changelog. A member on v0.7.0 or earlier is unaffected and keeps `unread` for these threads. A member on the new release makes at most three more requests to `api.github.com` for such a thread, inside the run's ten.
+Member CLI only: `aitools_alerts/verify.py`, one method on `ruleset.Ruleset`, tests, README, `spec/wire.md` prose, changelog. A member on v0.7.0 or earlier is unaffected and keeps `unread` for these threads. A member on the new release makes at most five more requests to `api.github.com` a run, after the ten it makes today and inside the same 30 seconds.
 
 What a member sees change: seven threads go from not verified to confirmed. None of the twelve becomes contradicted today. A vendor that later withdraws its advisory turns its thread to `unsupported`, shown at notice, which is the existing rule for a withdrawn advisory.
 
-Rollback is installing the earlier release. The cache needs nothing: a record a repository gave has the shape of any other.
+Rollback is installing the earlier release. The cache needs nothing: it holds results in the shape it had, and no repository record.
 
 Release: no signing step and no manifest change. Members need the new release for the new results; the release session's note goes on ai-tools-alerts#tbtn.
+
+## Review dispositions
+
+Independent pass on the spec and on the plan, both at afe8a8b (fresheyes, gpt-6.1-sol, high). Spec: 3 blockers. Plan: 5 blockers. Two are one finding seen twice, so six in all; every one is fixed, none rebutted.
+
+1. (spec 1, plan 1) A repository record in the run's shared memo, `sources` and `tried` changes how an alias beside a CVE first id is judged, and could confirm a published lowering whose alias the database lacks. Fixed: nothing a repository answers is put in any of them or stored ("Nothing of it is shared or stored"); criterion 6 and 7 say so, with tests in both orders and for a lowering.
+2. (spec 2) Asked inline, repository requests take the shared ten from threads read today. Fixed: a second pass after every read of today's, with its own five requests ("A second pass, with its own allowance"); criterion 5 and 6.
+3. (spec 3, plan 3) The budget test asked that nothing be stored for a thread that spent a request, against the turn rule. Fixed: the first pass stores what it stores today; the test asserts that and that no repository request is made once the 30 seconds are over.
+4. (plan 2) `Ruleset.repositories` looked a product up in `_index` by its name; the index is keyed by identity. Fixed: the entries are chosen by `entry.name` among the index's values.
+5. (plan 4) The ETag test could pass with no request made. Fixed: no ETag is kept at all; the test reads an unknown thread again a day later and asserts both requests and that neither carries one.
+6. (plan 5) Twelve threads need more requests than one run makes. Fixed: the replay and the fixture test run three times over kept state and assert each run's ceiling.
 
 ## Open questions
 
