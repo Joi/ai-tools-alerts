@@ -450,7 +450,7 @@ class Ruleset:
         for a name that stands for nothing."""
         names = self.stands_for(product)
         found = (_AUTHORITY_REPO.fullmatch(a) for e in self._index.values() if e.name in names for a in e.authority or ())
-        return tuple(sorted({m.group(1) for m in found if m is not None}))
+        return tuple(sorted({m.group(1) for m in found if m is not None and m.group(1).split("/")[1] not in (".", "..")}))
 
     def lowers(self, source, fields) -> bool:
         """Whether this reading, for a product it does not name, may justify a

@@ -322,34 +322,44 @@ def _shared(tmp_path, advs, repo_answer):
     return n, {k: cache[k] for k in ("sources", "tried", "since", "counted")}
 
 
-@pytest.mark.parametrize("order", [0, 1])
-def test_a_repository_answer_changes_nothing_for_a_thread_that_lists_the_id_as_an_alias(tmp_path, order):
-    """Criterion 6 and 7: an alias is judged by the database's answer alone, in either order
-    of the two threads, and the cache holds what a run with no repository answer holds."""
-    first = adv(title="g")  # G1 as a first id: the repository confirms it
-    second = adv(id=CVE, aliases=[G1], level="critical", title="c")  # G1 as an alias the database lacks
-    advs = [first, second][::1 if order == 0 else -1]
+def _order(n):
+    """Which thread the run read first: the one whose first id is the GHSA id, or the CVE's.
+    A run takes waiting threads highest level first, whatever order they are given in."""
+    return "ghsa" if n.urls.index(gurl(G1)) < n.urls.index(verify.KEV_URL) else "cve"
+
+
+@pytest.mark.parametrize("ghsa_level, want", [("critical", "ghsa"), ("notice", "cve")])
+def test_a_repository_answer_changes_nothing_for_a_thread_that_lists_the_id_as_an_alias(tmp_path, ghsa_level, want):
+    """Criterion 6 and 7: an alias is judged by the database's answer alone, whichever of
+    the two threads the run reads first, and the cache holds what a run with no repository
+    answer holds."""
+    first = adv(title="g", level=ghsa_level)  # G1 as a first id: the repository answers for it
+    second = adv(id=CVE, aliases=[G1], level="high", title="c")  # G1 as an alias the database lacks
     (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
-    _, kept = _shared(tmp_path / "with", advs, repo_adv(cve=CVE))
-    _, bare = _shared(tmp_path / "without", advs, 404)
+    n, kept = _shared(tmp_path / "with", [first, second], repo_adv(cve=CVE))
+    m, bare = _shared(tmp_path / "without", [first, second], 404)
+    assert _order(n) == _order(m) == want
+    assert [u for u in n.urls if "/repos/" not in u] == [u for u in m.urls if "/repos/" not in u]
     assert kept == bare and G1 not in kept["sources"] and kept["tried"][G1] == [NOW, "absent"]
-    assert one(tmp_path / "with", second) == one(tmp_path / "without", second) == ("confirmed", "match")
-    assert one(tmp_path / "with", first) == ("confirmed", "match") and one(tmp_path / "without", first) == ("unknown", "unread")
+    assert res(tmp_path / "with", second) == res(tmp_path / "without", second)
+    assert one(tmp_path / "with", first)[1] != "unread" and one(tmp_path / "without", first) == ("unknown", "unread")
 
 
-@pytest.mark.parametrize("order", [0, 1])
-def test_a_repository_answer_confirms_no_lowering_whose_alias_the_database_lacks(tmp_path, order):
+@pytest.mark.parametrize("ghsa_level, want", [("critical", "ghsa"), ("notice", "cve")])
+def test_a_repository_answer_confirms_no_lowering_whose_alias_the_database_lacks(tmp_path, ghsa_level, want):
     """A published lowering needs every listed alias read whole from the database: a 404
-    there stays a failed read, whatever the repository answered for the same id."""
-    first = adv(title="g")
-    lowered = verify.at_level(adv(id=CVE, aliases=[G1], level="critical", title="c"), "high")
-    advs = [first, lowered][::1 if order == 0 else -1]
+    there stays a failed read, whatever the repository answered for the same id, and
+    whichever thread was read first."""
+    first = adv(title="g", level=ghsa_level)
+    lowered = verify.at_level(adv(id=CVE, aliases=[G1], level="critical", title="c",
+                                  actions=[schema.Action("stop_using", "Claude Code", None)]), "high")
     (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
-    _, kept = _shared(tmp_path / "with", advs, repo_adv(cve=CVE))
-    _, bare = _shared(tmp_path / "without", advs, 404)
+    n, kept = _shared(tmp_path / "with", [first, lowered], repo_adv(cve=CVE))
+    m, bare = _shared(tmp_path / "without", [first, lowered], 404)
+    assert _order(n) == _order(m) == want
     assert kept == bare
     assert res(tmp_path / "with", lowered) == res(tmp_path / "without", lowered)
-    assert one(tmp_path / "with", lowered)[0] != "confirmed"
+    assert one(tmp_path / "with", lowered) == ("unknown", "unread")  # KEV gives high here; the alias was not read
 
 
 def test_nothing_a_repository_says_is_stored_and_no_etag_is_kept(tmp_path):
@@ -419,3 +429,71 @@ def test_the_live_threads(tmp_path):
         got = res(tmp_path / "live", a)[key]
         assert (got["result"], got["why"]) == (result, why), a.id
         assert got["source"] == ("high" if result == "confirmed" else "notice")
+
+
+# ------------------------------------------------------------------ review findings
+
+def test_threads_whose_repository_read_always_fails_keep_no_other_waiting(tmp_path):
+    """The second pass takes turns: five threads a signer made unreadable do not take its
+    five requests in every run."""
+    ids, advs = many(10)
+    n = Net()
+    order = sorted(advs, key=verify.state_key)  # equal level, never tried: the run's order
+    for a in order[:5]:
+        n.set(rurl(CC_REPO, a.id), repo_adv(a.id, patched="1.0, 2.0"))  # refused, every time
+    for a in order[5:]:
+        n.set(rurl(CC_REPO, a.id), repo_adv(a.id))
+    for hour in range(3):
+        go(tmp_path, advs, n, now=NOW + 3600 * hour)
+    assert [one(tmp_path, a) for a in order[5:]] == [("confirmed", "match")] * 5
+    assert [one(tmp_path, a) for a in order[:5]] == [("unknown", "unread")] * 5
+
+
+def test_the_cwe_ids_are_read_from_both_fields(tmp_path):
+    for i, over in ((G1, {"cwes": []}), (G2, {"cwe_ids": None})):  # CWE-78 in one field only
+        a = adv(id=i, title=i)
+        body = repo_adv(i)
+        body.update(over)
+        go(tmp_path, [a], net((rurl(CC_REPO, i), body)))
+        assert one(tmp_path, a) == ("confirmed", "match")
+
+
+@pytest.mark.parametrize("over", [{"state": "triage"}, {"vulnerabilities": [{"package": None}]},
+                                  {"vulnerabilities": [{"package": {"ecosystem": "npm", "name": None}}]}])
+def test_a_response_of_another_shape_is_not_read(tmp_path, over):
+    a = adv()
+    go(tmp_path, [a], net((rurl(CC_REPO, G1), repo_adv(**over))))
+    assert one(tmp_path, a) == ("unknown", "unread")
+
+
+def test_a_repository_request_gets_what_is_left_of_the_run_s_seconds(tmp_path):
+    a = adv()
+    n = net((rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a], n, clock=Clock(verify.RUN_SECONDS / 5))
+    assert n.urls == [gurl(G1), rurl(CC_REPO, G1)]
+    assert n.calls[0][3] == verify.TIMEOUT and 0 < n.calls[1][3] < verify.TIMEOUT  # less than a whole timeout was left
+
+
+def test_a_fixed_version_is_checked_against_the_vendor_s_advisory(tmp_path):
+    """What is kept of the read: the ranges and patched versions the vendor states, as of
+    any advisory, so 53fy's check of ``fixed`` works for such a thread."""
+    a = adv()  # fixed 99.0.0; the vendor says 9.9.9
+    cache = go(tmp_path, [a], net((rurl(CC_REPO, G1), repo_adv())))
+    assert verify.fixed_stated(a, a.products[0], cache) is False
+    b = advisory(posted_by="relay-bot", id=G2, level="high", products=[Product("Claude Code", "claude-code", "<9.9.9", "9.9.9")],
+                 actions=[schema.Action("upgrade", "Claude Code", "9.9.9")])
+    cache = go(tmp_path, [b], net((rurl(CC_REPO, G2), repo_adv(G2))))
+    assert verify.fixed_stated(b, b.products[0], cache) is True
+
+
+def test_a_state_asked_about_as_a_lowering_is_read_from_the_repository_too(tmp_path):
+    a = adv(level="critical", actions=[schema.Action("stop_using", "Claude Code", None)])
+    low = verify.at_level(a, "high")
+    n = net((rurl(CC_REPO, G1), repo_adv()))
+    go(tmp_path, [a, low], n, recheck=[low])
+    assert one(tmp_path, low) == ("confirmed", "match")
+    assert verify.lowering(a, "high", verify.load(tmp_path), NOW) is True
+    n.set(rurl(CC_REPO, G1), repo_adv(cwes=("CWE-506",), patched=None))  # the vendor now says: a malicious release
+    go(tmp_path, [a, low], n, recheck=[low], now=NOW + verify.RETRY_S)
+    assert one(tmp_path, low) == ("contradicted", "below-source")
+    assert verify.lowering(a, "high", verify.load(tmp_path), NOW + verify.RETRY_S) is False

@@ -69,6 +69,10 @@ Why its own allowance and not what the ten leave over: an unread thread is asked
 
 Over a thread's repositories in order, the first that gives a record ends the read. With none, the thread stays as the first pass left it.
 
+**Turns.** The second pass does not start with the same thread every run: its start moves `MAX_REPO_FETCHES` further along the threads it may ask with each hour of the clock. Otherwise five threads whose repository read fails every run, which whoever holds the relay bot's key can post, would take the five requests for good.
+
+**What is kept.** The thread's result, and with it the version ranges and first patched versions the vendor states for the product, in the form every result keeps them (`ranges`, `whole`). So a narrowing and a `fixed` version of such a thread are checked against the vendor's own advisory (`narrowing`, `fixed_stated`), as they are against the database's entry for any other thread.
+
 ### The reading
 
 `verify._repo_reading(obj, lookup_id, repo)` returns `(fields, the ids the response names)` or raises `_Bad`:
@@ -104,7 +108,7 @@ Over a thread's repositories in order, the first that gives a record ends the re
 
 ## Blast radius and rollback
 
-Member CLI only: `aitools_alerts/verify.py`, one method on `ruleset.Ruleset`, tests, README, `spec/wire.md` prose, changelog. A member on v0.7.0 or earlier is unaffected and keeps `unread` for these threads. A member on the new release makes at most five more requests to `api.github.com` a run, after the ten it makes today and inside the same 30 seconds.
+Member CLI only: `aitools_alerts/verify.py`, one method on `ruleset.Ruleset`, the wording of the default config's comment, tests, README, changelog. A member on v0.7.0 or earlier is unaffected and keeps `unread` for these threads. A member on the new release makes at most five more requests to `api.github.com` a run, after the ten it makes today and inside the same 30 seconds.
 
 What a member sees change: seven threads go from not verified to confirmed. None of the twelve becomes contradicted today. A vendor that later withdraws its advisory turns its thread to `unsupported`, shown at notice, which is the existing rule for a withdrawn advisory.
 

@@ -629,11 +629,11 @@ def test_waiting_threads_go_highest_level_first_then_longest_untried(tmp_path):
     lo, hi = adv(id=G1, level="notice"), adv(id=G2, level="critical", title="hi")
     n = Net()
     go(tmp_path, [lo, hi], n)
-    assert n.urls == [gurl(G2), gurl(G1), vurl(G2), vurl(G1)]  # 19tb: the second pass keeps the order
+    assert n.urls[:2] == [gurl(G2), gurl(G1)] and sorted(n.urls[2:]) == sorted([vurl(G2), vurl(G1)])  # 19tb: then the second pass
     newer = adv(id=G3, level="notice", title="newer")
     n2 = Net()
     go(tmp_path, [lo, newer], n2, now=NOW + 5)
-    assert n2.urls == [gurl(G3), gurl(G1), vurl(G3), vurl(G1)]  # never tried comes before tried
+    assert n2.urls[:2] == [gurl(G3), gurl(G1)] and sorted(n2.urls[2:]) == sorted([vurl(G3), vurl(G1)])  # never tried comes before tried
 
 
 @pytest.mark.parametrize("etag", ['"a"b"', '"line\nbreak"', '"' + "x" * 200 + '"', "bare", 7, f'"{SENTINEL} x"'])

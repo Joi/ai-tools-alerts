@@ -1029,7 +1029,11 @@ class _Run:
         for repo in self.repos(t):
             key = (t.first, repo)
             if key not in self.repo_memo:
-                got = self._get(repo_url(t.first, repo), None, "ghsa", self._spend_repo)
+                try:
+                    url = repo_url(t.first, repo)
+                except ValueError:  # a scope file with a repository this reader does not ask: none is read
+                    return None
+                got = self._get(url, None, "ghsa", self._spend_repo)
                 if self.how == "cut":
                     return None  # no request was made: nothing is known, and nothing kept
                 rec = None
@@ -1434,7 +1438,11 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
     # vendor's repository, after every request above and with its own count, so none of
     # them is displaced or delayed. A thread it reads gets that read's result in place of
     # ``unread``; one it does not reach is asked again next run, as any unread thread is.
-    for t in took:
+    # They take turns: the pass starts MAX_REPO_FETCHES further on with each hour, so threads
+    # whose repository read fails every run (a signer can post five such) keep no other waiting.
+    asking = [t for t in took if t.first in job.absent and job.repos(t)]
+    turn = (now // 3600 * MAX_REPO_FETCHES) % len(asking) if asking else 0
+    for t in asking[turn:] + asking[:turn]:
         if clock() - start >= RUN_SECONDS:
             break
         rec = job.vendor(t)

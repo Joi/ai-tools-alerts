@@ -28,7 +28,7 @@ Revised after the independent pass at afe8a8b (five blockers, all fixed; the spe
 
 ### 3. Tests
 
-`tests/test_verify.py`, a new section "the vendor's repository advisory" (helpers `rurl(repo, i)` and `repo_adv(...)`, an invented response in the endpoint's shape with `SENTINEL` text):
+`tests/test_verify_repository.py`, a new file (helpers `rurl(repo, i)` and `repo_adv(...)`, an invented response in the endpoint's shape with `SENTINEL` text):
 
 - [ ] `repo_url` builds the one shape and refuses: a CVE or MAL id, an id `norm_id` would change, an upper-case repository, `owner/..`, `owner/.`, three parts, a part with `%`, `?`, `#`, a space or a slash, a non-string.
 - [ ] `Ruleset.repositories`: Claude Code gives `("anthropics/claude-code",)` (and not `anthropic.com/`), Docker two, the component containerd its own one, Cursor none, the former name `MCP servers and clients` one, an unknown name none.
@@ -46,7 +46,7 @@ Revised after the independent pass at afe8a8b (five blockers, all fixed; the spe
 - [ ] Mixed run (criterion 6): six GHSA-first threads, five the database lacks (their repositories answer 404 too) and one it holds, ordered so the five come first: the sixth is read and confirmed in the same run, the ten database requests come before any repository request, and the run makes eleven or fewer plus five.
 - [ ] The second pass's own ceiling: seven threads the database lacks, all with a good repository response: five are judged in the first run, two in the second, and no run makes more than `MAX_REPO_FETCHES` repository requests.
 - [ ] The 30 seconds: a clock past `RUN_SECONDS` after the first pass: no repository request, and the first pass's `unread` result is stored with this run's time.
-- [ ] Nothing is shared (criterion 6 and 7), each in both orders of the two threads: a GHSA-first thread the repository confirms, and a CVE-first thread that lists the same GHSA as an alias: the CVE thread's result, and `tried`, `since`, `counted` and `sources` in the cache, equal those of a run with no repository answer. The same with the CVE thread as a published lowering (`verify.at_level`): it stays `unread`, not confirmed.
+- [ ] Nothing is shared (criterion 6 and 7), each with the GHSA thread read first and with the CVE thread read first (the run orders by level, so the levels set it and the test asserts the order it saw): a GHSA-first thread the repository confirms, and a CVE-first thread that lists the same GHSA as an alias: the CVE thread's result, and `tried`, `since`, `counted` and `sources` in the cache, equal those of a run with no repository answer. The same with the CVE thread as a published lowering (`verify.at_level`): it stays `unread`, not confirmed.
 - [ ] The cache after a confirmed repository read: no `sources` record for the id, `tried[id]` is `absent`, the file loads under `_well_formed`. A `reading` result is read again a day later: both addresses asked, neither request carries an ETag.
 - [ ] Nothing a response says is stored or printed: the sentinel test's net gains a repository response.
 - [ ] `test_no_url_of_an_event_is_requested`: a GHSA-first thread with hostile `sources` (a repository advisory link of another owner, a link with `..`), database 404; every URL asked is the catalog, the database, OSV or `repo_url` of a scope repository.
@@ -54,19 +54,19 @@ Revised after the independent pass at afe8a8b (five blockers, all fixed; the spe
 
 `tests/fixtures/verify/repository-advisories.json`: the twelve live responses cut to the keys `_repo_reading` reads (`ghsa_id`, `cve_id`, `url`, `state`, `withdrawn_at`, `severity`, `cvss_severities`, `cvss`, `cwes[].cwe_id`, `cwe_ids`, `identifiers`, `vulnerabilities` with `package`, `vulnerable_version_range`, `patched_versions`); no summary, description, credit or author.
 
-- [ ] `tests/test_verify_live.py`: the twelve threads as the feed of 2026-11-30 states them (id, product name, ecosystem, fixed, actions; constants in the test), database 404 and the fixture at its repository URL. `verify.run` three times over one state directory, an hour apart: after the third the results are the spec table's; each run makes at most ten database and five repository requests. And with no repository answer the twelve are `unread`, which is v0.7.0's result.
+- [ ] `tests/test_verify_repository.py`, `test_the_live_threads`: the twelve threads as the feed of 2026-11-30 states them (id, product name, ecosystem, fixed, actions; constants in the test), database 404 and the fixture at its repository URL. `verify.run` three times over one state directory, an hour apart: after the third the results are the spec table's; each run makes at most ten database and five repository requests. And with no repository answer the twelve are `unread`, which is v0.7.0's result.
 
 Existing tests that assert an exact URL list for a GHSA-first thread whose database read is a 404 gain the repository request after the first pass's; each is found by running the suite and is updated to expect it, not loosened.
 
 ### 4. Text
 
 - [ ] `README.md`, "Checking alerts against the source": four addresses, when the fourth is asked and whose repository it is, ten requests and then five; the unknown paragraph names the two standing cases (the vendor's fields give less than the level; a CVE CISA does not list); one sentence on `Upstream severity:` (the vendor's own word, printed, never a level).
-- [ ] `spec/wire.md`: the sentence that lists what a member's check reads, if it names the endpoints.
+- [ ] `aitools_alerts/config.py`: the default config's comment on what the check reads (`spec/wire.md` names no endpoint, so it is not touched).
 - [ ] `CHANGELOG.md`, "Unreleased": what changed for a member, the seven and the five, that the poster is unchanged.
 
 ## Verification
 
-- `python3 -m pytest -q tests/test_verify.py tests/test_verify_live.py tests/test_ruleset.py tests/test_verify_cli.py` while building.
+- `python3 -m pytest -q tests/test_verify.py tests/test_verify_repository.py tests/test_ruleset.py tests/test_verify_cli.py` while building.
 - `scripts/test-gate.sh` in a clone of the branch alone (the shared clone fails the public scan on other sessions' refs): exit 0.
 - Replay: `verify.run` over the feed of 2026-11-30 with a fetch that answers from the saved live responses (scratchpad, not committed), run until no thread is unread: the twelve threads give the table.
 
