@@ -1,6 +1,6 @@
 # Run: 19tb-member-check-reads-repository-advisories
 Instruction: Read TASK-ai-tools-alerts#19tb.md in this worktree root, then run `kata show ai-tools-alerts#19tb` and follow the brief and the dispatch rules (run as /do-it, starting rung floored at medium).
-Stage: verifying
+Stage: done
 Rung: medium (start-floor medium: constraint-lens, BR1 REV1 NOV1 INT1 FC1 = 5, no hard trigger; the dispatch brief also floors it at medium)
 Lens: "Nothing you build may wait for a person to act"; "under the same host allow-list, bounds and parsing discipline"; "No rollout"; "Never print a secret value"; "No host, tailnet, VM or home-path names and no personal email in any commit, PR text or run record"
 Last reviewed: spec afe8a8bdb760196a511e31bedf294dc1f11c1692
@@ -23,6 +23,7 @@ Last reviewed: code:repository-read 586376627db9cdb82b536c17f0b44ab9ae863710 (wh
 - [x] repository-read — the member's check asks the vendor's repository for a GHSA first id GitHub's database lacks; tests; README, wire text and changelog.
 
 ## Notes
+- Gate: `scripts/test-gate.sh` in a clone holding this branch alone: exit 0 at 5863766 (4195 passed, 1 skipped) and at 480238b (4203 passed, 1 skipped). The commit after 480238b changes this record only. Pull request 84.
 - Code review at 5863766. The independent whole-branch pass: one blocker (the plan's verification command named a test file that does not exist: a document, fixed, no behaviour), one substantive (the two "both orders" tests did not change the run's order, which goes by level: they now set the order by level and assert the order seen), one cosmetic (the changelog said nothing a repository says is stored; the result's version ranges are: reworded). The same-model pass: no blocker, four substantive, five cosmetic. Fixed: (S1) the second pass started with the same threads every run, so five whose repository read always fails took its five requests for good: it now takes turns by the hour, with a test; (S2) the order tests, as above; (S3) tests added for the CWE fields, a response of another shape, the timeout a repository request gets, and a state asked about as a lowering; (S4) the spec says the vendor's ranges are kept with the result and a test checks `fixed_stated` on such a thread; (C1) the default config's comment; (C2) a repository part of `.` or `..` in the scope file is not asked; (C3) `spec/wire.md` names no endpoint and is not touched; (C4) README wording. Not changed: (C5) with two repositories the first record ends the read; a GHSA id belongs to one repository. Nothing rebutted. The rung stays medium.
 - Not seen by an independent pass: `git diff 5863766..HEAD`, which is those fixes. One changes behaviour (S1, the order of the second pass); it answers a substantive finding of the same-model pass, and the rule gives a further pass only after a blocker's fix that changes behaviour.
 - Size: about 1,600 added lines, of which about 600 are the fixture (twelve JSON responses), 500 tests, 250 spec, plan and this record, 200 code. One deliverable, not split.
