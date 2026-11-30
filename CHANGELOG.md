@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-11-30
 
-A member's check now reads a vendor's own repository advisory when GitHub's advisory database has no entry for it (ai-tools-alerts#19tb). Member's CLI only. No wire format, schema, manifest, ruleset, scope file or cache change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. The poster is unchanged.
+A member's check now reads a vendor's own repository advisory when GitHub's advisory database has no entry for it (ai-tools-alerts#19tb). Member's CLI only. No wire format, schema, manifest, ruleset, scope file or cache change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. The poster and the mirror exporter are unchanged. A rollback is installing 0.7.0; the cache of sources needs nothing.
 
 What was wrong. Twelve open alerts whose first id is a GHSA id (five for MCP Inspector, six for `mcp-server-git`, one for OpenClaw) come from an advisory the vendor published in its own repository and GitHub's database does not hold. `api.github.com/advisories/<id>` answers 404 for each, so the check had no source and called every one of them not verified, for good.
 
