@@ -227,8 +227,15 @@ same tools, or that its notifications reach you. Check these separately:
    destinations. A cached match after a pull error is not evidence of a fresh
    feed. `run --json` reads no primary source, so it does not reproduce the
    hourly job, whose plain `run` reads the source of each alert after it
-   notifies. Its output is not a check of those reads; the log of the
-   scheduled run in step 1 is.
+   notifies. Its output is not a check of those reads. The log of the
+   scheduled run does not show them either: a confirmed result and a failed
+   read print no line, and only a contradiction or a refusal prints
+   `source check:`. After a scheduled run, `check --json` reads nothing itself
+   and carries what the stored reads give as `source_check` on each match; a
+   `why` of `unread` means there is no usable read. `aitools-alerts verify`
+   reads the sources on demand and prints how many alerts were confirmed,
+   contradicted and not verified. With `verify = "off"` nothing is read.
+   Report the source check as unverified unless one of these shows a result.
 4. **The destination reaches you.** Desktop is the default; it is not proof of
    phone delivery. If you need an unattended phone interruption, explicitly
    configure a supported destination and verify receipt there with your
