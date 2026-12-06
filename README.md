@@ -217,9 +217,18 @@ same tools, or that its notifications reach you. Check these separately:
    complete coverage. Record any gaps. Do not fix them by importing a project's
    PATH, sourcing its shell scripts, or weakening the hook's clean environment.
 3. **The feed is usable.** Inspect `run --json` for `pull_error`,
-   `stale_since` and `ignored_env`, as described in the skill. `run` can send
-   notifications: use it only after reviewing the configured destinations.
-   A cached match after a pull error is not evidence of a fresh feed.
+   `stale_since` and `ignored_env`, as described in the skill, and for
+   `min_cli` and `ruleset_outdated`, described under Install above. Both are
+   null on a current install. A non-null `min_cli` means this release cannot
+   read everything the feed carries; a non-null `ruleset_outdated` means the
+   rules this install uses to judge a level are not the pinned ones. A null
+   `pull_error` with either of them set is not a usable feed: upgrade first.
+   `run` can send notifications: use it only after reviewing the configured
+   destinations. A cached match after a pull error is not evidence of a fresh
+   feed. `run --json` reads no primary source, so it does not reproduce the
+   hourly job, whose plain `run` reads the source of each alert after it
+   notifies. Its output is not a check of those reads; the log of the
+   scheduled run in step 1 is.
 4. **The destination reaches you.** Desktop is the default; it is not proof of
    phone delivery. If you need an unattended phone interruption, explicitly
    configure a supported destination and verify receipt there with your
