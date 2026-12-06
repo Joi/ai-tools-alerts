@@ -182,6 +182,71 @@ The waits, the refusals, the interrupts, what your CLI has read about support (p
 
 GitHub allows 60 unauthenticated requests an hour from one address; the check uses at most 10 of them.
 
+### Verify monitoring coverage and delivery
+
+A successful interactive `run` does not prove that the hourly job can see the
+same tools, or that its notifications reach you. Check these separately:
+
+1. **The job runs.** On macOS, inspect
+   `launchctl print gui/$(id -u)/com.aitools.alerts` and
+   `~/Library/Logs/aitools-alerts.log`. With cron, inspect `crontab -l` and
+   `~/.local/state/aitools-alerts/cron.log` after a scheduled run. Do not add a
+   second monitor just to test the first. Exit 2 means an unseen critical match,
+   not necessarily a fetch or process failure; check the output too.
+2. **The tools are visible.** The schedules and Claude Code hook use the fixed
+   PATH documented above, not your interactive shell's version-manager setup.
+   For example, Node or Gemini installed under an nvm version directory can be
+   visible interactively but absent from the hourly inventory. From a trusted
+   login shell, outside a project, compare `command -v node gemini` and their
+   `--version` output with this read-only, fixed-PATH probe:
+
+   ```sh
+   /usr/bin/env -i HOME="$HOME" \
+     PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+     /bin/sh -c 'for tool in aitools-alerts claude codex node gemini; do
+       printf "\n%s: " "$tool"
+       command -v "$tool" || continue
+       "$tool" --version
+     done'
+   ```
+
+   This checks selected CLI probes, not the whole inventory or every difference
+   in the scheduler's environment. A missing binary, failed version command or
+   unreadable version is omitted from inventory. `check --json` and `run --json`
+   list **matches**, not every installed tool: an empty list is not proof of
+   complete coverage. Record any gaps. Do not fix them by importing a project's
+   PATH, sourcing its shell scripts, or weakening the hook's clean environment.
+3. **The feed is usable.** Inspect `run --json` for `pull_error`,
+   `stale_since` and `ignored_env`, as described in the skill, and for
+   `min_cli` and `ruleset_outdated`, described under Install above. Both are
+   null on a current install. A non-null `min_cli` means this release cannot
+   read everything the feed carries; a non-null `ruleset_outdated` means the
+   rules this install uses to judge a level are not the pinned ones. A null
+   `pull_error` with either of them set is not a usable feed: upgrade first.
+   `run` can send notifications: use it only after reviewing the configured
+   destinations. A cached match after a pull error is not evidence of a fresh
+   feed. `run --json` reads no primary source, so it does not reproduce the
+   hourly job, whose plain `run` reads the source of each alert after it
+   notifies. Its output is not a check of those reads. The log of the
+   scheduled run does not show them either: a confirmed result and a failed
+   read print no line, and only a contradiction or a refusal prints
+   `source check:`. After a scheduled run, `check --json` reads nothing itself
+   and carries what the stored reads give as `source_check` on each match; a
+   `why` of `unread` means there is no usable read. `aitools-alerts verify`
+   reads the sources on demand and prints how many alerts were confirmed,
+   contradicted and not verified. With `verify = "off"` nothing is read.
+   Report the source check as unverified unless one of these shows a result.
+4. **The destination reaches you.** Desktop is the default; it is not proof of
+   phone delivery. If you need an unattended phone interruption, explicitly
+   configure a supported destination and verify receipt there with your
+   permission. Do not invent recipients or reuse credentials from other tools.
+   A run with no pending critical advisory does not exercise delivery. With
+   `notify = []`, a pending critical produces `no notify channel configured`
+   and stays unseen; exit 2 still takes precedence over that delivery failure.
+   The Claude Code hook can surface it at the next startup, but cannot interrupt
+   you while no session is running. Report that limitation rather than calling
+   phone alerting verified. Do not mark an alert seen just to clear a test.
+
 ### Interrupt the next Claude Code session
 
 Copy `hooks/claude-code/session-start.sh` to `~/.claude/hooks/aitools-alerts-session-start.sh`, make it executable, and add it to `~/.claude/settings.json` with `/Users/you` replaced by your home directory (`echo ~`). Write the path out in full, not with `~`: a project can change `HOME` for the session, and the command's `~` would then expand into the project.
