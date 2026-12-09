@@ -108,13 +108,20 @@ def test_two_refusals_then_a_read_tell_no_one(env, alerts, capsys):
     refuse(env)
     runs(env, 2)
     assert count(env) == 2
-    (_, s), = runs(env, 1, 2)  # still refused; nothing newer
     env.collector([finding()], name="2026-11-05T030000Z")
-    refuse(env, schema=1)  # the old record is superseded anyway
-    assert count(env) == 3 and len(alerts()) == 1
-    env.config.health_state.write_text(json.dumps({"refused": 2, "near": None, "owed": None}))
-    (_, s), = runs(env, 1, 3)
-    assert "collector:ok" in s and count(env) == 0 and len(alerts()) == 1  # nothing for a streak of two
+    (_, s), = runs(env, 1, 2)
+    assert "collector:ok" in s and count(env) == 0 and alerts() == []  # nothing for a streak of two
+    assert "alert:" not in capsys.readouterr().err
+
+
+def test_the_count_is_of_reads_whatever_became_of_the_sends(env, alerts):
+    """A run that read the record and then failed a send exits 1; the record was still read."""
+    refuse(env)
+    runs(env, 3)
+    env.collector([finding()], name="2026-11-05T030000Z")
+    code, s, _ = env.run(now=T0 + 3 * HOUR, relay=FakeRelay("fail"))
+    assert code == 1 and "failed=1" in s and "collector:ok" in s and count(env) == 0
+    assert len(alerts()) == 2 and "was read again after 3 refused runs" in alerts()[1]
 
 
 def test_no_newer_record_leaves_the_count(env, alerts):
@@ -171,9 +178,9 @@ def test_a_failing_alert_command_changes_no_run_and_the_text_is_sent_by_the_next
     assert json.loads(env.config.health_state.read_text())["owed"] is None
     runs(env, 1, 4)
     assert got.read_text().splitlines() == [owed]
-    # The same runs with no alert command end the same but for the field the count adds.
+    # The same three runs with no alert command at all end in the same summary line.
     env.config = plain
-    assert [s for _, s in runs(env, 3, 5)][2].endswith(" collector_refused=3")
+    assert [x for _, x in runs(env, 3)][2] == s
 
 
 def test_without_an_alert_command_the_log_and_the_summary_say_it(env, capsys):
@@ -354,3 +361,45 @@ def test_the_catalog_pass_still_sends_after_a_failing_alert_command(env, tmp_pat
     code, summary, _ = env.run(now=T0 + 3600, relay=sender, catalog_channel=CATALOG)
     assert code == 0 and seen == [("catalog", True)], summary  # the alert was tried first; the root still went
     assert summary.endswith(" catalog=1/0 collector_refused=3")
+
+
+def test_a_fifo_at_the_health_path_never_holds_the_run(env, alerts, capsys):
+    env.config.health_state.parent.mkdir(parents=True, exist_ok=True)
+    os.mkfifo(env.config.health_state)
+    refuse(env)
+    (code, s), = runs(env, 1)  # an open for reading would block for ever with no writer
+    assert code == 0 and "collector:rejected" in s and count(env) == 1
+    assert "collector health file was unreadable" in capsys.readouterr().err
+
+
+def test_a_recovery_text_survives_a_failed_command_and_a_failed_second_write(env, tmp_path, monkeypatch):
+    """The read that ends a streak moves the watermark, so no later run would compose the
+    text again: it is written as owed before the command runs."""
+    cmd = script(tmp_path / "alert", "exit 1")
+    env.config = replace(env.config, alert_command=cmd)
+    refuse(env)
+    runs(env, 3)
+    env.collector([finding()], name="2026-11-05T030000Z")
+    runs(env, 1, 3)
+    st = json.loads(env.config.health_state.read_text())
+    assert st["refused"] == 0 and st["owed"].count("refused in 3 runs in a row") == 1
+    assert st["owed"].endswith("2026-11-05T030000Z was read again after 3 refused runs.")
+    got = tmp_path / "alerts.txt"
+    script(cmd, f'cat >> "{got}"')
+    real, calls = inputs.write_json, []
+
+    def write(path, data):  # the write after a delivery fails: the text stays owed
+        if path == env.config.health_state:
+            calls.append(data["owed"])
+            if data["owed"] is None:
+                raise OSError(28, "full")
+        return real(path, data)
+    monkeypatch.setattr(inputs, "write_json", write)
+    (_, s), = runs(env, 1, 4)  # collector:none, and still the owed text goes out
+    assert "collector:none" in s and len(got.read_text().splitlines()) == 2 and calls == [st["owed"], None]
+    monkeypatch.setattr(inputs, "write_json", real)
+    runs(env, 1, 5)
+    assert len(got.read_text().splitlines()) == 4  # at least once: again, and now it is recorded
+    assert json.loads(env.config.health_state.read_text())["owed"] is None
+    runs(env, 1, 6)
+    assert len(got.read_text().splitlines()) == 4

@@ -1,6 +1,6 @@
 # Run: 55r9-collector-record-limit-and-alert
 Instruction: Read TASK-ai-tools-alerts#55r9.md in this worktree root, then run `kata show ai-tools-alerts#55r9` and follow the brief and the dispatch rules. (ai-tools-alerts#55r9: the poster rejects the collector's run record as unreadable on most runs since 2026-12-04. Find the cause, say what was missed, fix it where the fault is with a test that fails on the 12-09 record shape, make repeated rejection raise an alert on the existing route, say whether the "not read this run" backlog is rotation or starvation, roll out and confirm three scheduled runs.)
-Stage: code-review:all
+Stage: verifying
 Rung: heavy (start-floor heavy: hard-trigger, live deploy path: the evaluator named the rollout to the live poster and noted the diff alone would not trigger; BR1 REV1 NOV1 INT1 FC1 = 5; dispatch floor was medium)
 Lens: "This is a public repository: never write a host name, home path, person or session id into a commit or doc"; "reusing the existing alert route, not building a new one"; "fix it where the fault is, with a test that fails on the 12-09 record shape"
 Spec: docs/superpowers/specs/2026-12-09-55r9-collector-record-limit-and-alert-design.md   Plan: docs/superpowers/plans/2026-12-09-55r9-collector-record-limit-and-alert.md
@@ -9,6 +9,7 @@ Kata: ai-tools-alerts#55r9
 Wall-clock limit: 5 hours from 2026-12-09T10:45Z. Review shape: one independent pass per artifact, one delta only after a behaviour-changing BLOCKER fix. Completion check: three consecutive scheduled poster runs on the poster machine log `collector:ok`.
 Last reviewed: spec 6c191b92b3791e960441d37f494314421daf6054 (pass 2, delta from b29240de03c0ef4e36e96fa6102b845f8c8b74e0)
 Last reviewed: plan 6c191b92b3791e960441d37f494314421daf6054 (pass 1)
+Last reviewed: code e6f353b7cdc1effcf13da02487c4bb2f9236862c (pass 1, whole branch)
 
 ## Scorecards
 Pass 1 [spec]: 1B/4S/2C/0R · fixed -/- · velocity = (—→7, escalation no)
@@ -17,6 +18,10 @@ Pass 2 [spec]: 0B/3S/1C/0R · fixed 5/5 prior · velocity ↓ (7→4, escalation
   fresheyes gpt-6-astra, high, delta with the standing rebuttal (which the reviewer let stand). SUBSTANTIVE, all fixed in the spec and the code, no further pass (the delta is the last): the collision check missed the two configured executables and a link at the health path — `health_free()` now lists both and refuses any link; "never twice for one text" was false across a crash — the spec now says at least once, with a test; the alert command under the lock delays the catalog pass — the spec says so, bounds it at 30 seconds, gives the reason delivery stays under the lock, and a test runs the catalog lane with a failing command. COSMETIC, fixed: exit 1 has more than two meanings.
 Pass 1 [plan]: 0B/5S/0C/0R · fixed -/- · velocity = (—→5, escalation no)
   fresheyes gpt-6-astra, high. SUBSTANTIVE, all fixed in the plan and the tests, and none is a BLOCKER, so no delta: the shared helper would have let a link at the health path through (same fix as the spec's); the catalog ordering (same fix); the near-limit test needs a newer record each run; an unwritable directory stops the run before the step, so the write failure is injected for the health file alone; the December test must call the reader with its old signature so that it fails on the size.
+Pass 1 [code:all]: 0B/7S/5C/0R · fixed -/- · velocity = (—→12, escalation no)
+  Stage 2, fresheyes gpt-6-astra, high, whole branch `git diff origin/main...HEAD` at e6f353b7cdc1effcf13da02487c4bb2f9236862c: 0 BLOCKER, 4 SUBSTANTIVE, all fixed: a FIFO at the health path blocked the read under the ledger lock (now `read_regular_json`, with a test); a recovery or near-limit text was lost when the command and the file write both failed (the text is now written as owed before the command runs; test); the growth-during-read test's fake stat had no `st_mode`, which Python 3.11's `is_file` reads (the fake now delegates; the changed tests pass on 3.11 and 3.14); no test loaded `alert_command` from TOML (added).
+  Stage 1, same-model subagent, same diff: 0 BLOCKER, 3 SUBSTANTIVE, all fixed: the spec said a run that stops counts nothing while the code counts every run that read its inputs (the spec now says what the code does, with a test of a read whose send fails); the config-key test (the same finding as Stage 2's); the failing-command test did not compare summaries (it does now). 5 COSMETIC: two fixed (a test that reached its state by writing the file; the README and CHANGELOG wording for a run with no newer record); three rebutted in bulk (a redundant half of one assertion, the trust placed in the health file's `owed` text, which is the ledger's own trust, and the run record naming review tooling, as 105 earlier run records do).
+  No BLOCKER, so no delta pass. The fixes are commit 3 of the branch.
 
 ## Chunks
 - [x] limit-and-reason: the collector record has its own limit; a record past it is refused as too large

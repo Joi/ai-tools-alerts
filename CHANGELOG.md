@@ -11,7 +11,7 @@ What changed.
 - The collector record has its own limit, 64 MiB (`inputs.MAX_COLLECTOR`). The poster's own files keep 16 MiB. A record over the limit is refused as `too large (<size> bytes, limit <limit>)`, and the skipped count is `collector too large`; `unreadable` now means only a file that cannot be opened or is not JSON.
 - The poster counts the runs in a row that refuse the collector record, for any reason (too large, not validated, unreadable, a schema it does not know), in `<ledger>.collector-health.json`. On the third such run it raises an alert, and again every 24 runs while it goes on. The first run that reads a record after that says so once. A record that is read but is at 75% of the limit or more raises the alert once a UTC day.
 - An alert is a log line starting `alert:` and, with the new config key `alert_command` (an absolute path), that command run with the alert's text on standard input: no shell, no arguments, 30 seconds. A command that fails leaves the text owed and the next run sends it first. Delivery is at least once: a run that stops between the command and writing the file sends the same text again.
-- While three or more runs in a row have refused the record, the summary line ends with `collector_refused=N`. Otherwise the line is what it was.
+- While that count is three or more, the summary line ends with `collector_refused=N`. Otherwise the line is what it was.
 - None of this changes a run's exit code or delays an alert post or the checkpoint. The step runs last under the ledger lock, so the catalog pass of a run that alerts starts after the command, at most 30 seconds later.
 
 The collector's record is still growing; making it smaller is the collector's work and is tracked outside this repository.

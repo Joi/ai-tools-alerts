@@ -315,6 +315,19 @@ def test_collector_newest_validated_only(tmp_path):
     assert inputs.collector_record(tmp_path, None, counts) is None
 
 
+@pytest.mark.parametrize("line", ['alert_command = "bin/alert"', "alert_command = 3", 'alert_command = ""',
+                                  'alert_command = ["/bin/alert"]'])
+def test_config_alert_command_must_be_an_absolute_path(tmp_path, line):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(line + "\n")
+    with pytest.raises(inputs.ConfigError, match="alert_command must be an absolute path"):
+        inputs.load_config(cfg)
+    cfg.write_text('alert_command = "/usr/local/bin/alert"\n')
+    assert inputs.load_config(cfg).alert_command == Path("/usr/local/bin/alert")
+    cfg.write_text("")
+    assert inputs.load_config(cfg).alert_command is None
+
+
 def december_record(real=()):
     """A record of the shape and size the poster refused from 2026-12-04 on (55r9): 959
     findings and 18.9 MB, most of it host evidence, hosts and rationale the poster never reads."""
@@ -346,11 +359,18 @@ def test_a_collector_record_that_grows_past_the_limit_during_the_read_is_too_lar
     _collector(tmp_path, "2026-12-09T102304Z", record={"schema_version": 1, "findings": ["x" * 2000]})
     real = Path.stat
 
-    class Small:
+    class Small:  # the real answer in every field but the size (is_file reads st_mode)
         st_size = 10
 
+        def __init__(self, st):
+            self._st = st
+
+        def __getattr__(self, name):
+            return getattr(self._st, name)
+
     def stat(self, **kw):  # the size as it was before the collector finished writing
-        return Small() if self.name == "run-record.json" and not kw else real(self, **kw)
+        st = real(self, **kw)
+        return Small(st) if self.name == "run-record.json" else st
     monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setattr(inputs, "MAX_COLLECTOR", 1000)
     counts, refused, info = Counter(), [], {}

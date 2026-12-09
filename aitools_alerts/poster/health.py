@@ -12,8 +12,11 @@ an alert:
   or more, so the limit is not met unannounced again.
 
 An alert is a log line starting ``alert:`` and, when the config names ``alert_command``,
-that command run with the text on standard input: no shell, no arguments. A command
-that fails leaves the text owed, and the next run sends it first.
+that command run with the text on standard input: no shell, no arguments. The text is
+written to the file as owed before the command runs and cleared when it exits 0, so a
+command that fails, or a run that stops in it, leaves the text for the next run, which
+sends it first. Delivery is at least once. The one loss: a run that can neither write
+the file nor deliver has the text in its log only.
 
 ``note`` is called last under the ledger lock, which is exclusive and never waited
 for, so two runs cannot interleave on the file and the counts apply in the order the
@@ -53,7 +56,7 @@ def _ok(st) -> bool:
 def load(path, say) -> dict:
     """The health file, or a fresh one. The caller has checked ``Config.health_free``."""
     try:
-        st = inputs.read_json(path, inputs.MAX_RECORD)
+        st = inputs.read_regular_json(path, inputs.MAX_RECORD)  # never blocks on a FIFO left at the path
     except FileNotFoundError:
         return dict(_NEW)
     except (OSError, ValueError, RecursionError):
@@ -118,12 +121,21 @@ def note(config, status: str, info: dict, mark, now: int, say) -> int:
                          "past the limit every run refuses it.")
     for t in texts:
         say(f"alert: {t}")
-    due = "\n".join(([st["owed"]] if st["owed"] else []) + texts)
-    if due and config.alert_command is not None:
-        st["owed"] = None if _send(config.alert_command, due, say) else due[-MAX_OWED:]
-    if st != before:
+    def keep() -> None:
         try:
             inputs.write_json(config.health_state, st)
         except (OSError, TypeError, ValueError) as e:
             say(f"collector health file not written: {type(e).__name__}")
+
+    due = "\n".join(([st["owed"]] if st["owed"] else []) + texts)
+    if due and config.alert_command is not None:
+        # Owed before it is sent, so a run that stops in the command, or a command that
+        # fails, leaves the text for the next run even when this one's record has moved on.
+        st["owed"] = due[-MAX_OWED:]
+        keep()
+        if _send(config.alert_command, due, say):
+            st["owed"] = None
+            keep()
+    elif st != before:
+        keep()
     return st["refused"]
