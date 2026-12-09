@@ -37,6 +37,9 @@ KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulner
 KEV_DEADLINE = 90.0
 MAX_KEV = 32 * 1024 * 1024
 MAX_RECORD = 16 * 1024 * 1024
+# The collector's run record alone (55r9): it holds host evidence the poster never reads and
+# grows with the fleet; at 16 MiB it was refused for five days. health.py warns before this one.
+MAX_COLLECTOR = 64 * 1024 * 1024
 MAX_RUN_DIRS = 48
 RUN_DIR = re.compile(r"\d{4}-\d{2}-\d{2}T\d{6}Z")
 
@@ -119,6 +122,10 @@ class Config:
     checkpoint_key_file: Path | None = None
     relay_ssh_host: str | None = None
     relay_put_wrapper: str | None = None
+    # A command run with an alert's text on standard input when the collector record has
+    # been refused run after run (ai-tools-alerts#55r9, ``health``): an absolute path, no
+    # arguments. Unset, the alert is a log line and a summary field only.
+    alert_command: Path | None = None
 
     def check_relay(self) -> None:
         """A run sends, so it needs the relay and its key; pending and resolve do not."""
@@ -184,6 +191,25 @@ class Config:
         that does not know the file leaves it alone)."""
         return self.ledger.with_name(self.ledger.name + ".admit-turn.json")
 
+    @property
+    def health_state(self) -> Path:
+        """How many runs in a row refused the collector record, and what alert is owed
+        (55r9; never the journal: a release that does not know the file leaves it alone)."""
+        return self.ledger.with_name(self.ledger.name + ".collector-health.json")
+
+    def _free(self, own: Path, *also) -> bool:
+        """Whether ``own`` is none of the poster's other files, ``also`` among them."""
+        def at(p):
+            p = Path(p)
+            return os.path.join(os.path.realpath(p.parent), p.name).casefold()
+        others = [self.ledger, self.ledger.with_name(self.ledger.name + ".lock"), self.state, self.kev_cache,
+                  self.translate_state, self.owed_state, self.recompute_state, self.sent_state, self.sent_lock,
+                  self.catalog_known, self.catalog_state, self.catalog_lock, self.mirror_dir,
+                  *(p for p in also if p is not None)]
+        if self.checkpoint_key_file is not None:
+            others.append(self.checkpoint_key_file)
+        return at(own) not in {at(p) for p in others} | {os.path.realpath(p).casefold() for p in others}
+
     def admit_turn_free(self) -> bool:
         """Whether ``admit_turn`` may be read and written: it is none of the poster's
         other files (a ``kev_cache`` or a key file configured at that very path). Not a
@@ -192,15 +218,16 @@ class Config:
         link left there is replaced by the next write, which never follows it. Every other
         file is taken both as named and as resolved: one that is a link to the turn file
         (the ledger's lock, say) is that file, and a write would replace what it holds open."""
-        def at(p):
-            p = Path(p)
-            return os.path.join(os.path.realpath(p.parent), p.name).casefold()
-        others = [self.ledger, self.ledger.with_name(self.ledger.name + ".lock"), self.state, self.kev_cache,
-                  self.translate_state, self.owed_state, self.recompute_state, self.sent_state, self.sent_lock,
-                  self.catalog_known, self.catalog_state, self.catalog_lock, self.mirror_dir]
-        if self.checkpoint_key_file is not None:
-            others.append(self.checkpoint_key_file)
-        return at(self.admit_turn) not in {at(p) for p in others} | {os.path.realpath(p).casefold() for p in others}
+        return self._free(self.admit_turn, self.health_state)
+
+    def health_free(self) -> bool:
+        """The same for ``health_state`` (55r9), and stricter: a clash turns off the count
+        of refused collector records alone. The health file is read before it is written
+        and a malformed one is started again, so it is also none of the two executables the
+        config names, and never a link: a link there would be read through, whatever it
+        points at."""
+        return not os.path.islink(self.health_state) and self._free(
+            self.health_state, self.admit_turn, self.secrets_helper, self.alert_command)
 
     @property
     def catalog_known(self) -> Path:
@@ -318,6 +345,10 @@ def load_config(path) -> Config:
         if not isinstance(raw["secrets_helper"], str) or not os.path.isabs(raw["secrets_helper"]):
             raise ConfigError("secrets_helper must be an absolute path")
         out["secrets_helper"] = Path(raw["secrets_helper"])
+    if "alert_command" in raw:
+        if not isinstance(raw["alert_command"], str) or not os.path.isabs(raw["alert_command"]):
+            raise ConfigError("alert_command must be an absolute path")
+        out["alert_command"] = Path(raw["alert_command"])
     if "checkpoint_key_file" in raw:
         if not isinstance(raw["checkpoint_key_file"], str) or not os.path.isabs(raw["checkpoint_key_file"]):
             raise ConfigError("checkpoint_key_file must be an absolute path")
@@ -432,12 +463,16 @@ def read_regular_json(path: Path, limit: int):
                       parse_constant=schema._reject_constant)
 
 
+class TooLarge(ValueError):
+    """``read_json`` met more bytes than its limit. A ValueError, as it always was."""
+
+
 def read_json(path: Path, limit: int):
     """Strict: duplicate keys and NaN/Infinity are refused (as schema.decode_block)."""
     with open(path, "rb") as fh:
         data = fh.read(limit + 1)
     if len(data) > limit:
-        raise ValueError("file too large")
+        raise TooLarge("file too large")
     return json.loads(data, object_pairs_hook=schema._no_duplicates,
                       parse_constant=schema._reject_constant)
 
@@ -757,11 +792,14 @@ def heartbeat_dirs(root: Path, after: str | None) -> list[Path]:
     return dirs[-1:] if after is None else dirs[-MAX_RUN_DIRS:]
 
 
-def collector_record(root: Path, after: str | None, counts: Counter, rejected: list | None = None):
+def collector_record(root: Path, after: str | None, counts: Counter, rejected: list | None = None,
+                     info: dict | None = None):
     """(dir name, record) for the newest collector record, if newer than ``after``
     and validated (job.json steps.validate.out == "ok"); else None. A refused record
     appends (dir name, reason) to ``rejected``. Only the newest record is ever read:
-    each one is a whole snapshot, so a newer record supersedes a refused one."""
+    each one is a whole snapshot, so a newer record supersedes a refused one.
+    ``info``, when given, receives the record file's ``size`` once it is known. A record
+    over ``MAX_COLLECTOR`` is refused as too large, with both numbers (55r9)."""
     try:
         names = sorted(p.name for p in root.iterdir()
                        if RUN_DIR.fullmatch(p.name) and (p / "run-record.json").is_file())
@@ -770,19 +808,26 @@ def collector_record(root: Path, after: str | None, counts: Counter, rejected: l
     if not names or (after is not None and names[-1] <= after):
         return None
     d = root / names[-1]
+
+    def refuse(count: str, reason: str):
+        counts[count] += 1
+        if rejected is not None:
+            rejected.append((names[-1], reason))
+
     try:
         ok = read_json(d / "job.json", MAX_RECORD)["steps"]["validate"]["out"] == "ok"
     except (OSError, ValueError, RecursionError, KeyError, TypeError):
         ok = False
     if not ok:
-        counts["collector not validated"] += 1
-        if rejected is not None:
-            rejected.append((names[-1], "not validated"))
-        return None
+        return refuse("collector not validated", "not validated")
     try:
-        return names[-1], read_json(d / "run-record.json", MAX_RECORD)
+        size = (d / "run-record.json").stat().st_size
+        if info is not None:
+            info["size"] = size
+        if size > MAX_COLLECTOR:
+            return refuse("collector too large", f"too large ({size} bytes, limit {MAX_COLLECTOR})")
+        return names[-1], read_json(d / "run-record.json", MAX_COLLECTOR)
+    except TooLarge:  # it grew between the stat and the read
+        return refuse("collector too large", f"too large (over {MAX_COLLECTOR} bytes, limit {MAX_COLLECTOR})")
     except (OSError, ValueError, RecursionError):
-        counts["collector unreadable"] += 1
-        if rejected is not None:
-            rejected.append((names[-1], "unreadable"))
-        return None
+        return refuse("collector unreadable", "unreadable")

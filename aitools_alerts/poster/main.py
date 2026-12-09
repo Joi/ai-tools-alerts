@@ -120,7 +120,8 @@ from zoneinfo import ZoneInfo
 
 from aitools_alerts import TRUST_ROOT_PUBKEY, check, manifest, pull, ruleset, schema, verify, versions, wire
 from aitools_alerts import config as _member_config
-from aitools_alerts.poster import (candidates, catalog, compose, inputs, ledger, recompute, rules, sent, signer, sources,
+from aitools_alerts.poster import (candidates, catalog, compose, health, inputs, ledger, recompute, rules, sent, signer,
+                                   sources,
                                    translate, wording,
                                    transport)
 from aitools_alerts.poster.inputs import Config, ConfigError
@@ -3190,13 +3191,15 @@ def _say(msg: str) -> None:
 
 
 def gather(config: Config, state: dict, now: int, kev_fetch, counts: Counter, kev_catalog=None,
-           kev_out: dict | None = None):
+           kev_out: dict | None = None, col_out: dict | None = None):
     """(candidates, watermarks to set when the run succeeds, input status).
 
     A rejected input sets no watermark past itself, so the next run reads it again
     (re-reading is idempotent: ledger lookup and held-notice dedup). The status dict
     is the summary's ``inputs=`` field. ``kev_out``, when given, receives the catalog this
-    run fetched from CISA and its status, for the recompute; a synthetic file never does."""
+    run fetched from CISA and its status, for the recompute; a synthetic file never does.
+    ``col_out``, when given, receives the collector record's ``run`` name, its ``size`` and,
+    when it was refused, the ``reason`` (55r9: ``health.note`` counts the refusals)."""
     out, marks = [], {}
     status = {"kev": "unavailable", "collector": "off", "heartbeat": "off"}
     if config.heartbeat_runs is not None:
@@ -3216,21 +3219,27 @@ def gather(config: Config, state: dict, now: int, kev_fetch, counts: Counter, ke
         status["heartbeat"] = f"{ok}/{len(dirs)}"
     if config.collector_runs is not None:
         refused: list = []
-        rec = inputs.collector_record(config.collector_runs, state["collector"], counts, refused)
+        col: dict = {}
+        rec = inputs.collector_record(config.collector_runs, state["collector"], counts, refused, col)
         status["collector"] = "none"
         if refused:  # no mark: the record is read again unless a newer one supersedes it
             status["collector"] = "rejected"
+            col.update(run=refused[0][0], reason=refused[0][1])
             _say(f"collector {refused[0][0]} rejected: {refused[0][1]}")
         elif rec is not None:
+            col["run"] = rec[0]
             got = candidates.from_collector(rec[1])
             counts.update(got.skipped)
             if got.rejected is not None:
                 status["collector"] = "rejected"
+                col["reason"] = got.rejected
                 _say(f"collector {rec[0]} rejected: {got.rejected}")
             else:
                 status["collector"] = "ok"
                 out += _real(got, counts)
                 marks["collector"] = rec[0]
+        if col_out is not None:
+            col_out.update(col)
     # B1 c:6mnrdz: from_kev marks every entry exploited, so only the catalog this
     # run fetched from CISA (or the operator's --kev-file) reaches it, never the
     # heartbeat's feeds.json.
@@ -3329,6 +3338,8 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
             _say(f"catalog lane off: {e}")
     cat_snap, cat_at = None, 0
     w_run = None  # c6ak: the run whose wording status the summary reports
+    col_out: dict = {}  # 55r9: what gather learnt of the collector record, for health.note
+    refused = 0  # runs in a row that refused it, this one included
     try:
         with Ledger(config.ledger) as led:
             state = inputs.load_state(config.state, now, config.backfill_days)
@@ -3344,7 +3355,7 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
                 r.retire(translate_kw.get("root", TRUST_ROOT_PUBKEY))  # z360: before deferred is read
                 r.settle(root=translate_kw.get("root", TRUST_ROOT_PUBKEY), fetch=mirror_fetch)
                 kev_out: dict = {}
-                cands, marks, status = gather(config, state, now, kev_fetch, skipped, kev_catalog, kev_out)
+                cands, marks, status = gather(config, state, now, kev_fetch, skipped, kev_catalog, kev_out, col_out)
                 deferred = [inputs.candidate_from(d) for d in state["deferred"]]
                 n["candidates"] = len(cands) + len(deferred)
                 review, pairs, later = [], [], []
@@ -3450,6 +3461,13 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
             if state["withheld"]:  # every run says so while any waits
                 _say(f"withheld={len(state['withheld'])} refused by the relay; each is dropped, or a reply sent once "
                      f"more, {WITHHELD_SECONDS // 86400} days after its refusal (sooner: resolve --requeue|--drop)")
+            # 55r9: last under the ledger lock, which serializes the health file; every post
+            # and the checkpoint are out, so an alert command can delay none of them.
+            if status is not None and config.collector_runs is not None:
+                try:
+                    refused = health.note(config, status["collector"], col_out, state["collector"], now, _say)
+                except Exception as e:  # noqa: BLE001 - nothing here may reach the run's exit code
+                    _say(f"alert step stopped: {type(e).__name__}")
         # q03f: catalog sends, with the ledger lock released and the checkpoint signed, so
         # they cannot delay an alert post, the checkpoint or the next run.
         if cat_id and english_ok and cat_status != "error":
@@ -3478,6 +3496,8 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
         summary += " settled=" + ",".join(f"{'delivered' if k == 'settled' else k}:{n[k]}" for k in done)
     if n["renewed"] or n["renew_failed"]:  # gtw9: likewise, only in a run that tried a renewal
         summary += f" renewed={n['renewed']}" + (f"/{n['renew_failed']}" if n["renew_failed"] else "")
+    if refused >= health.ALERT_AFTER:  # 55r9: likewise, only while the collector record goes unread
+        summary += f" collector_refused={refused}"
     if err:
         print(f"aitools-alerts-poster: {err}", file=sys.stderr)
         summary += " error=" + ("internal" if err.startswith("internal error") else "ledger")

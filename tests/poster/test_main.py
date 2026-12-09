@@ -567,6 +567,21 @@ def test_collector_record_skipped_unless_validate_ok(env):
     assert code == 0 and relay.calls == [] and "candidates=0" in summary
 
 
+def test_a_collector_record_of_the_december_size_is_read_and_its_finding_posts(env, capsys):
+    """55r9: from 2026-12-04 the record passed 16 MiB and every run refused it as unreadable."""
+    from test_inputs import december_record
+    d = env.col / "2026-11-05T000000Z"
+    d.mkdir()
+    (d / "run-record.json").write_text(json.dumps(december_record([finding()])))
+    (d / "job.json").write_text(json.dumps({"steps": {"validate": {"out": "ok"}}}))
+    env.pages.add([finding()])
+    assert (d / "run-record.json").stat().st_size >= 18_894_667
+    code, summary, relay = env.run()
+    assert code == 0 and "collector:ok" in summary and "roots=1" in summary
+    assert chans(relay) == [("feed", None)] and "rejected" not in capsys.readouterr().err
+    assert env.state()["collector"] == "2026-11-05T000000Z"
+
+
 def test_heartbeat_feeds_json_never_reaches_from_kev(env, monkeypatch):
     env.heartbeat("2026-11-05T000000Z", [], feeds={"cisa-kev": {"items": [kev_item()]}})
     seen = []
