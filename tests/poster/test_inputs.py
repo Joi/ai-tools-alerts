@@ -315,6 +315,87 @@ def test_collector_newest_validated_only(tmp_path):
     assert inputs.collector_record(tmp_path, None, counts) is None
 
 
+@pytest.mark.parametrize("line", ['alert_command = "bin/alert"', "alert_command = 3", 'alert_command = ""',
+                                  'alert_command = ["/bin/alert"]'])
+def test_config_alert_command_must_be_an_absolute_path(tmp_path, line):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(line + "\n")
+    with pytest.raises(inputs.ConfigError, match="alert_command must be an absolute path"):
+        inputs.load_config(cfg)
+    cfg.write_text('alert_command = "/usr/local/bin/alert"\n')
+    assert inputs.load_config(cfg).alert_command == Path("/usr/local/bin/alert")
+    cfg.write_text("")
+    assert inputs.load_config(cfg).alert_command is None
+
+
+def december_record(real=()):
+    """A record of the shape and size the poster refused from 2026-12-04 on (55r9): 959
+    findings and 18.9 MB, most of it host evidence, hosts and rationale the poster never reads."""
+    pad = "x" * 14_500
+    filler = [{"id": f"CVE-2026-{200000 + i}", "product": "padding", "sources": [],
+               "host_evidence": [{"host": f"h{i % 32}", "evidence": pad}], "affected_hosts": [pad[:2_500]],
+               "rationale": pad[:2_500]} for i in range(959 - len(real))]
+    return {"schema_version": 1, "run_id": "r", "status": "partial", "source_coverage": [],
+            "host_coverage": [{"host": f"h{i}", "packages": ["p" * 30_000]} for i in range(32)],
+            "inventory_errors": [], "findings": [*real, *filler]}
+
+
+def test_a_collector_record_of_the_december_shape_is_read(tmp_path):
+    _collector(tmp_path, "2026-12-09T102304Z", record=december_record())
+    size = (tmp_path / "2026-12-09T102304Z" / "run-record.json").stat().st_size
+    assert size >= 18_894_667  # the file of 12-09
+    counts = Counter()
+    got = inputs.collector_record(tmp_path, None, counts)  # as every release has called it
+    assert got is not None and not counts, "a record of the December size is refused"
+    name, rec = got
+    assert name == "2026-12-09T102304Z" and len(rec["findings"]) == 959
+    assert inputs.MAX_RECORD < size < inputs.MAX_COLLECTOR
+    refused, info = [], {}
+    assert inputs.collector_record(tmp_path, None, counts, refused, info)[0] == name
+    assert refused == [] and not counts and info == {"size": size}
+
+
+def test_a_collector_record_that_grows_past_the_limit_during_the_read_is_too_large(tmp_path, monkeypatch):
+    _collector(tmp_path, "2026-12-09T102304Z", record={"schema_version": 1, "findings": ["x" * 2000]})
+    real = Path.stat
+
+    class Small:  # the real answer in every field but the size (is_file reads st_mode)
+        st_size = 10
+
+        def __init__(self, st):
+            self._st = st
+
+        def __getattr__(self, name):
+            return getattr(self._st, name)
+
+    def stat(self, **kw):  # the size as it was before the collector finished writing
+        st = real(self, **kw)
+        return Small(st) if self.name == "run-record.json" else st
+    monkeypatch.setattr(Path, "stat", stat)
+    monkeypatch.setattr(inputs, "MAX_COLLECTOR", 1000)
+    counts, refused, info = Counter(), [], {}
+    assert inputs.collector_record(tmp_path, None, counts, refused, info) is None
+    assert refused == [("2026-12-09T102304Z", "too large (over 1000 bytes, limit 1000)")]
+    assert counts == {"collector too large": 1}
+    with pytest.raises(ValueError):  # TooLarge is the ValueError every other caller catches
+        inputs.read_json(tmp_path / "2026-12-09T102304Z" / "run-record.json", 1000)
+
+
+def test_a_collector_record_over_the_limit_is_refused_as_too_large(tmp_path, monkeypatch):
+    monkeypatch.setattr(inputs, "MAX_COLLECTOR", 1000)
+    _collector(tmp_path, "2026-12-09T102304Z", record={"schema_version": 1, "findings": ["x" * 2000]})
+    size = (tmp_path / "2026-12-09T102304Z" / "run-record.json").stat().st_size
+    counts, refused, info = Counter(), [], {}
+    assert inputs.collector_record(tmp_path, None, counts, refused, info) is None
+    assert refused == [("2026-12-09T102304Z", f"too large ({size} bytes, limit 1000)")]
+    assert counts == {"collector too large": 1} and info == {"size": size}
+    _collector(tmp_path, "2026-12-09T112304Z")
+    (tmp_path / "2026-12-09T112304Z" / "run-record.json").write_text("{not json")  # small, and not JSON
+    counts, refused = Counter(), []
+    assert inputs.collector_record(tmp_path, None, counts, refused) is None
+    assert refused == [("2026-12-09T112304Z", "unreadable")] and counts == {"collector unreadable": 1}
+
+
 def test_load_channels_reads_spec():
     ch = inputs.load_channels()
     assert set(ch) >= {"feed", "critical"}

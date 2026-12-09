@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.1 — 2026-12-09
+
+The poster reads a collector record larger than 16 MiB again, and it now tells an operator when it cannot read one (ai-tools-alerts#55r9). Poster only. No wire format, schema, manifest, ruleset, scope file, ledger or journal change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. A rollback is installing 0.8.0 after removing `alert_command` from the poster's config; the new file beside the ledger can stay.
+
+What was wrong. The poster read the collector's hourly record with a fixed limit of 16 MiB. The record grew about 0.35 MB a day, from 10.7 MB on 2026-11-15, and first passed the limit at 08:23 UTC on 2026-12-04. Its size moves by about 1 MB within a day, so some runs still read it until 2026-12-07; from 19:23 UTC that day every run refused it. In all 86 hourly runs read nothing from the collector. Each said `collector <run> rejected: unreadable` in its log and `collector:rejected` in its summary line, exited 0, and told no one. No alert that the rules post was lost: the records read between the refusals held every finding that would have posted, and one notice reached its digest about five hours late. That was luck. A high alert first seen on 2026-12-06 would have waited 21 hours.
+
+What changed.
+
+- The collector record has its own limit, 64 MiB (`inputs.MAX_COLLECTOR`). The poster's own files keep 16 MiB. A record over the limit is refused as `too large (<size> bytes, limit <limit>)`, and the skipped count is `collector too large`; `unreadable` now means only a file that cannot be opened or is not JSON.
+- The poster counts the runs in a row that refuse the collector record, for any reason (too large, not validated, unreadable, a schema it does not know), in `<ledger>.collector-health.json`. On the third such run it raises an alert, and again every 24 runs while it goes on. The first run that reads a record after that says so once. A record that is read but is at 75% of the limit or more raises the alert once a UTC day.
+- An alert is a log line starting `alert:` and, with the new config key `alert_command` (an absolute path), that command run with the alert's text on standard input: no shell, no arguments, 30 seconds. A command that fails leaves the text owed and the next run sends it first. Delivery is at least once: a run that stops between the command and writing the file sends the same text again.
+- While that count is three or more, the summary line ends with `collector_refused=N`. Otherwise the line is what it was.
+- None of this changes a run's exit code or delays an alert post or the checkpoint. The step runs last under the ledger lock, so the catalog pass of a run that alerts starts after the command, at most 30 seconds later.
+
+The collector's record is still growing; making it smaller is the collector's work and is tracked outside this repository.
+
 ## 0.8.0 — 2026-11-30
 
 A member's check now reads a vendor's own repository advisory when GitHub's advisory database has no entry for it (ai-tools-alerts#19tb). Member's CLI only. No wire format, schema, manifest, ruleset, scope file or cache change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. The poster and the mirror exporter are unchanged. A rollback is installing 0.7.0; the cache of sources needs nothing.
