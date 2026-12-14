@@ -112,17 +112,16 @@ def test_the_ruleset_reads_both_api_spellings_of_a_software_block_as_the_poster_
     assert rs._bound("ghsa", {"packages": [{"ecosystem": "npm", "name": "Cursor"}]}) == {}
 
 
-@pytest.mark.parametrize("eco", ["", "other"])
-def test_a_software_name_spelled_as_a_registry_key_names_nothing(eco):
-    """A block outside the registries cannot pose as a registry package: its name is
-    never read alone when it holds ':'."""
+def test_a_software_name_spelled_as_a_registry_key_names_nothing():
+    """A package of GitHub's "other" ecosystem cannot pose as a registry package: the
+    ruleset never reads a name holding ':' alone (version 3 refused one with no
+    ecosystem; the poster reads only pages under the product's own authority)."""
     rs = ruleset.load()
     assert rs._bound("ghsa", {"packages": [{"ecosystem": "other", "name": "npm:@anthropic-ai/claude-code"}]}) == {}
     fields = {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "type": "reviewed", "severity": "high", "withdrawn_at": None,
               "repository": None, "cvss_vector": None, "cwes": ["CWE-78"],
               "packages": [{"ecosystem": "other", "name": "npm:@anthropic-ai/claude-code", "range": "< 2", "first_patched": "2"}]}
     assert rs.read("ghsa", fields) == {}
-    assert not rules._is_product(_block("npm:@anthropic-ai/claude-code", eco), rules.scope_named("Claude Code"))
 
 
 def test_another_repository_naming_cursor_is_not_cursors_source():

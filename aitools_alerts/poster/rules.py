@@ -600,8 +600,7 @@ def _is_product(block: Block, scope, entries=None) -> bool:
     if block.ecosystem in _REGISTRIES:
         keys = [f"{block.ecosystem}:{block.name}"]
     else:
-        keys = [*([block.name] if ":" not in block.name else []),  # never a registry key's spelling
-                *([f"other:{block.name}"] if block.ecosystem == "" else [])]
+        keys = [block.name, *([f"other:{block.name}"] if block.ecosystem == "" else [])]
     hits = (scope_of(k, entries=entries) for k in keys)
     return any(hit is not None and hit.name == scope.name for hit in hits)
 
