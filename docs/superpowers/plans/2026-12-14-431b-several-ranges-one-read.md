@@ -101,8 +101,9 @@ into the smallest form that still shows refusal then clearance, and drop duplica
 
 ## Rollback
 
-Code: revert the merge commit. Live: reinstall the backed-up uv tool env and state dir; after the correction has
-been sent, see the spec's rollback note.
+Code: revert the merge commit. Live: reinstall the backed-up uv tool env only; never restore the state dir (it
+holds the journal, checkpoint obligations and signed-event history of everything sent since). After the correction
+has been sent, see the spec's rollback note.
 
 ## Amendments after the plan review (fresheyes run 20261214-153849-ce562b)
 
@@ -118,8 +119,9 @@ Chunk 2 changes and tests, in addition to the above:
   orders of a fieldless and a per-range sighting merge to per-range; a new group with a per-range member publishes
   the group's fix.
 - held-notice merge (`main.py` ~1717-1722): a partial read composes `new` from `replace(c, fix_per_range=False)`;
-  the existing `test_main.py` ~1969 group case keeps its expected value, and the whole-read Inspector case (~1940)
-  becomes hull / null / `actions == []`.
+  the existing `test_main.py` ~1969 group case becomes `("2.17.0", "<2.17.0")` (the read's covering range is now a
+  stated range, so `_cover` widens the group to everything before its highest fix, which covers both members), and
+  the whole-read Inspector case (~1940) becomes hull / null / `actions == []`.
 - `plan_known` plain branch: `affected = c.affected if own_fix or schema_affected(c.affected) else (was.affected
   or c.affected)`. Test: thread `<2` no fix, then a read of `<2` and `>=3,<4` both fixed in 4 → reply products
   `(None, "4")`, and `versions.check("3.5", None, "4")`.

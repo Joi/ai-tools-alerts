@@ -3874,14 +3874,19 @@ def test_a_scoped_id_with_no_source_is_read_at_its_bare_ids_page():
 
 # ---------------------------------------------------------------- 431b: a fix per range
 ROW1, ROW2 = (">= 2026.9.2, < 2026.10.33", "2026.10.33"), (">= 2026.11.1, < 2026.11.4", "2026.11.4")
+OC_ID = "GHSA-pw3x-g8v8-fvj2"
+OC_URL = "https://github.com/openclaw/openclaw/security/advisories/" + OC_ID
+
+
+def oc_page(rows):
+    return advisory_page(OC_ID, repo="openclaw/openclaw", blocks=[("openclaw", "npm", a, f) for a, f in rows])
 
 
 def openclaw_read(env, rows):
-    """GHSA-pw3x-g8v8-fvj2's shape on a Claude Code advisory: the page states ``rows``, and
-    a fresh collector record names the finding, so each run admits and reads it again."""
-    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", blocks=[
-        ("@anthropic-ai/claude-code", "npm", a, f) for a, f in rows]))
-    env.collector([bare_high(fixed=None)])
+    """GHSA-pw3x-g8v8-fvj2 as the vendor states it (``rows``), and a fresh collector record
+    naming the finding, so each run admits and reads it again."""
+    env.pages.put(OC_URL, oc_page(rows))
+    env.collector([bare_high(fid=OC_ID, product="OpenClaw", fixed=None, sources=(OC_URL,))])
 
 
 def block_of(text):
@@ -3895,8 +3900,7 @@ def openclaw_thread(env):
     _, summary, relay = env.run()
     assert "roots=1" in summary and "HIGH" in relay.calls[0][2]
     root = relay.calls[0][2]
-    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", affected=ROW1[0], patched="2026.11.4"))
-    env.collector([bare_high(fixed=None)])
+    openclaw_read(env, [(ROW1[0], "2026.11.4")])  # what v0.8.0 composed from on 12-04
     _, summary, relay = env.run(now=T0 + 3600)
     assert "replies=1" in summary
     wrong = relay.calls[0][2]
@@ -3912,19 +3916,47 @@ def test_the_standing_thread_is_corrected_by_one_reply_the_member_can_confirm(en
     assert "replies=1" in summary and "withheld=0" in summary
     fix = relay.calls[0][2]
     b = block_of(fix)
-    assert b["products"] == [{"name": "Claude Code", "ecosystem": "claude-code", "affected": ">=2026.9.2,<2026.11.4",
+    assert b["products"] == [{"name": "OpenClaw", "ecosystem": "openclaw", "affected": ">=2026.9.2,<2026.11.4",
                               "fixed": None}]
     assert b["actions"] == []  # what _publishable needs; a member keeps the earlier upgrade
-    assert "Do: upgrade Claude Code to the fixed release the source names." in fix
+    assert "Do: upgrade OpenClaw to the fixed release the source names." in fix
     assert "No action listed now" not in fix
     ja = relay.ja[0][2]
     assert "出典に記載された修正版に更新してください" in ja and "修正版が出るまで" not in ja
     (e,), _ = env.ledger()
     assert e["level"] == "high"
     openclaw_read(env, [ROW1, ROW2])  # the same read again: nothing to say
-    _, summary, relay = env.run(now=T0 + 10800)
+    env.pages.calls.clear()
+    code, summary, relay = env.run(now=T0 + 10800)
+    assert code == 0 and "candidates=1" in summary and OC_URL in env.pages.calls  # admitted and read again
+    (e,), _ = env.ledger()
+    assert e["advisory"]["products"][0]["affected"] == ">=2026.9.2,<2026.11.4"
     assert "replies=0" in summary and "withheld=0" in summary and [c for c in relay.calls if c[1]] == []
 
+
+
+def test_a_new_root_with_a_fix_per_range_states_the_covering_range_and_no_fix(env):  # 431b
+    openclaw_read(env, [ROW1, ROW2])
+    code, summary, relay = env.run()
+    b = block_of(relay.calls[0][2])
+    assert code == 0 and "roots=1" in summary and b["level"] == "high"
+    assert (b["products"][0]["affected"], b["products"][0]["fixed"], b["actions"]) == (">=2026.9.2,<2026.11.4", None, [])
+
+
+def test_a_critical_thread_keeps_its_fix_when_a_read_states_a_fix_per_range(env):  # 431b, 9kgk
+    env.kev.catalog = {"vulnerabilities": [kev_item()]}
+    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", cve="CVE-2026-0001", affected="< 2026.11.4",
+                                      patched="2026.11.4"))
+    env.collector([finding(fid="CVE-2026-0001", fixed="2026.11.4", sources=(GHSA,))])
+    _, summary, relay = env.run()
+    assert "roots=1" in summary and relay.calls[0][2].startswith("CRITICAL")
+    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", cve="CVE-2026-0001", blocks=[
+        ("@anthropic-ai/claude-code", "npm", a, f) for a, f in [ROW1, ROW2]]))
+    env.collector([finding(fid="CVE-2026-0001", fixed="2026.11.4", sources=(GHSA,))])
+    code, summary, relay = env.run(now=T0 + 3600)
+    (e,), _ = env.ledger()
+    assert code == 0 and "withheld=0" in summary and e["level"] == "critical"
+    assert e["advisory"]["products"][0]["fixed"] == "2026.11.4" and e["advisory"]["actions"]
 
 
 def test_several_ranges_with_one_fix_take_the_reads_range_with_its_fix(env):  # 431b: one read
@@ -3935,3 +3967,19 @@ def test_several_ranges_with_one_fix_take_the_reads_range_with_its_fix(env):  # 
     p = block_of(relay.calls[0][2])["products"][0]
     assert "replies=1" in summary and (p["affected"], p["fixed"]) == (None, "4.0")  # not "<2.0" beside 4.0
     assert versions.check("3.5", p["affected"], p["fixed"]) is True
+
+
+def test_the_live_thread_key_is_one_advisory_and_may_publish_a_fix_per_range():  # 431b
+    from types import SimpleNamespace
+    adv = {"id": OC_ID + ":openclaw", "aliases": [OC_ID], "level": "high", "advisory_severity": "high",
+           "title": f"OpenClaw: security advisory ({OC_ID}:openclaw)", "posted_by": "relay-bot",
+           "posted_at": 1795058403, "expires_at": None,
+           "products": [{"name": "OpenClaw", "ecosystem": "openclaw", "affected": ">=2026.9.2,<2026.10.33",
+                         "fixed": "2026.11.4"}],
+           "actions": [{"verb": "upgrade", "target": "OpenClaw", "value": "2026.11.4"}],
+           "sources": [{"url": OC_URL, "published_at": "2026-11-19T02:01:59Z"}]}
+    entry = SimpleNamespace(advisory=adv, joined=None, level="high")
+    assert main._per_range_ok(entry)
+    assert not main._per_range_ok(SimpleNamespace(advisory=adv, joined=None, level="critical"))
+    group = {**adv, "aliases": [OC_ID, "GHSA-2222-3333-4444"]}
+    assert not main._per_range_ok(SimpleNamespace(advisory=group, joined=None, level="high"))

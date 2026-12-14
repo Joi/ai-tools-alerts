@@ -1369,6 +1369,8 @@ class Run:
         """(the candidate, its level, the reason) against its thread; ``entry`` is None
         for a new one."""
         c = self._tied(c, entry)  # 3qyq: only readings the source ties to the post's first id
+        if c.fix_per_range and entry is not None and not _per_range_ok(entry):
+            c = replace(c, fix_per_range=False)  # 431b: this thread keeps one fix, so it is rated with it
         if entry is not None and entry.joined:
             # btqg: so too a KEV listing, on a thread an advisory joined by its fix: a member's
             # check reads the CVEs its first id names, so a joined advisory's own listing
@@ -1841,7 +1843,7 @@ class Run:
         k = replace(  # the thread's identity and everything already known, plus what is new
             c, id=prev.id, aliases=tuple(prev.aliases) + tuple(unpublished),
             fixed=c.fixed if own_fix else was.fixed,
-            fix_per_range=c.fix_per_range and not (joined or group),  # 431b: a group's one fix covers them all
+            fix_per_range=c.fix_per_range and not (joined or group) and _per_range_ok(entry),  # 431b
             # a range the schema cannot say is kept raw when none is known: no "not stated" (0dvh)
             # faxq: one member's sighting never narrows a fix group's range, which covers them
             # all; a range that differs widens it to everything before the fix
@@ -3128,6 +3130,17 @@ def _epoch(v) -> int | None:
     if len(v) == 10:  # a date only (KEV dateAdded): judged at its day's end, so an
         return int(t.timestamp()) + 86399  # entry added on the floor's own day is never "old"
     return int(t.timestamp())
+
+
+def _per_range_ok(entry) -> bool:
+    """431b: whether thread ``entry`` may publish a fix per range (no fixed version): not a
+    fix group or a joined thread, whose one fix covers every member, and not a critical,
+    which carries a complete action (9kgk) on every copy of it."""
+    try:
+        group = compose.covers(schema.validate(entry.advisory))[0] not in (0, 1)
+    except (ValueError, TypeError):
+        return False  # a thread whose state does not read keeps its one fix
+    return not (entry.joined or group or entry.level == "critical")
 
 
 def _group_range(was, c, fixed) -> str | None:

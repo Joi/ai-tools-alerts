@@ -642,19 +642,19 @@ def _hull(ranges) -> str | None:
     bound, the inclusive one where two meet at a version; a side is open when any range
     leaves it open, and both open is "*". None when a range is not one this can read."""
     lows, highs = [], []
+    if any(r is None for r in ranges):
+        return None
     for r in ranges:
-        if r is None or r == "*":
-            return None if r is None else "*"
-        lo = hi = None
-        for comparator in r.split(","):
+        lo = hi = None  # within one range the tightest bound of each side, as versions._bounds
+        for comparator in ([] if r == "*" else r.split(",")):
             m = versions._COMPARATOR.fullmatch(comparator)
             key = versions.parse(m.group(2)) if m else None
             if key is None:
                 return None
             op, v = m.group(1), m.group(2)
-            if op in (">", ">=", "="):
+            if op in (">", ">=", "=") and (lo is None or (key, op == ">") > (lo[0], not lo[1])):
                 lo = (key, op != ">", v)
-            if op in ("<", "<=", "="):
+            if op in ("<", "<=", "=") and (hi is None or (key, op != "<") < (hi[0], hi[1])):
                 hi = (key, op != "<", v)
         lows.append(lo)
         highs.append(hi)
@@ -741,7 +741,9 @@ def evidence(c: Candidate, scope, page, entries=None, lapsed: bool = False) -> E
     c's base id is that advisory's GHSA or CVE ID, and one of its package blocks is
     this product; it then gives the ids, the highest patched version, the range (one
     matching block only; UNEXPRESSED when a matching block states a range the schema
-    cannot carry, or several do), the title and the severity word. Any other authoritative
+    cannot carry, or several do), the title and the severity word. When the matching
+    blocks name different fixes (431b, ``per_range``), the range is the one covering them
+    all, and a post states it with no fixed version. Any other authoritative
     page (never one with a query string, which a site can echo back) confirms c when
     its visible text names c's base id and the product's name; it gives the base id
     alone, and main rates it a notice. A repository page wins over another page.

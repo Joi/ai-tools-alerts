@@ -1255,6 +1255,8 @@ def test_two_ranges_with_their_own_fixes_give_a_covering_range_the_members_check
     ([("<= 1.0.6", "1.0.7"), (">= 2.0.0, <= 2.16.0", "2.17.0")], "<=2.16.0"),  # an open lower side
     ([("< 2", "2"), (">= 3", "3.1")], "*"),  # both sides open
     ([(">= 1.0, < 2.0", "2.0.1"), ("> 1.0, <= 2.0", "2.1")], ">=1.0,<=2.0"),  # the wider bound at one version
+    ([("< 2, < 99", "2"), (">= 3, < 4", "4")], "<4"),  # within a range its tightest bound, in any order
+    ([("< 99, < 2", "2"), (">= 3, < 4", "4")], "<4"),
 ])
 def test_the_covering_range_of_several_ranges(rows, hull):  # 431b
     ev = per_range_ev(rows)

@@ -686,6 +686,8 @@ def reply_post(prev: schema.Advisory, c, changes: dict, *, reason: str | None = 
     body = [UNVERIFIED[0].upper() + UNVERIFIED[1:] + "."] if reason == "unverified" else []
     body += [line for k in sorted(patch) if (line := _change_line(k, merged, range_unexpressed(c), fix_unexpressed(c))
                                               or k == "title" and "level" not in patch and f"Now: {_headline_kind(merged)}.")]
+    if "products" in patch and "actions" not in patch and not merged.actions and getattr(c, "fix_per_range", False):
+        body.append(_do(merged.products[0].name, None, unexpressed=True))  # 431b: the fixes are the source's
     body.append(f"Source: {_primary(_sources(c.sources) or merged.sources)}")
     block = json.dumps(patch, ensure_ascii=False, separators=(",", ":"))  # one line (faxq)
     out = _inline("\n".join(body)) + f"\n\n```{schema.INFO_STRING}\n{block}\n```\n"
