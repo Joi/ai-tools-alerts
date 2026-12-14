@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Cursor's advisories reach the poster's rules, and Gemini CLI's list one more repository (ai-tools-alerts#36r3). The scope file, the primary-source list and the ruleset change, so the ruleset is version 4: the rules of version 3, over the new scope file, with one reading rule added. No wire format, schema version, manifest or ledger change. A rollback is installing 0.8.4.
+
+The ruleset pin. The checkpoint key certificate pins ruleset version 3, its digest and `min_version` 3. A CLI of this release has version 4, above the pin, so it is not out of date and judges levels as before; a CLI of 0.8.4 or earlier keeps version 3 and the pinned digest, and is unchanged too. Two things differ until every member runs this release, both in the direction of showing more, never less:
+
+- Claims the poster signs now name ruleset 4. A CLI of 0.8.4 or earlier cannot check such a claim (it is from a newer ruleset), so for a thread whose higher level rests on one it cannot confirm a lowering below high from its own source reads: the lowering waits for 72 hours of signed checkpoints, and a withdrawal it cannot confirm does not hide the thread. Upgrading ends it.
+- A CLI leaves a relay-bot critical it cannot judge (a product or id no source check reads) out of its interrupts only when its ruleset is exactly the pinned one. Under today's pin that is 0.8.4 and earlier; a CLI of this release interrupts for such a critical. When the root next signs a certificate, a pin of version 4 with this release's digest and `min_version` 3 moves that to this release and keeps every older CLI judging; a `min_version` of 4 would put every older CLI out of date.
+
+What was wrong. Cursor publishes its advisories as repository advisories of `cursor/cursor`, outside every GitHub registry, and GitHub's advisory database holds none of them. The scope file gave Cursor one authority, `cursor.com/`, and `cursor` was not an owner the primary-source list accepts, so no page could ever confirm a Cursor advisory. GHSA-9c7f-cw7v-hw39 (Cursor, extension signature verification bypass, upstream severity high, fixed in 3.32.25) has been in the collector's record since 2026-12-04 and was skipped every hour as `no authoritative source`. The page also names the product as the bare word "Cursor", which is deliberately nobody's identity. Gemini CLI's one advisory in GitHub's database, GHSA-wpqr-6v78-jr5g, is a repository advisory of `google-github-actions/run-gemini-cli`, which no Gemini CLI authority named.
+
+What changed.
+
+- `spec/scope.json`: Cursor's authority is `github.com/cursor/cursor/` and `cursor.com/`, and `other:cursor` is one of its identities. Gemini CLI's authority adds `github.com/google-github-actions/run-gemini-cli/`.
+- `spec/primary-domains.json`: `cursor` and `google-github-actions` are owners whose repository advisories may be cited.
+- `spec/ruleset.json`, version 4: a package whose ecosystem is empty or `other` (GitHub states a product outside its registries either way) is read by its name and then as `other:<name>`. Version 3 read the name alone when the ecosystem was empty and `other:<name>` otherwise. ClawHub's own advisories, which GitHub states as `other:openclaw/clawhub`, now name ClawHub too.
+- The poster reads a page's Software block, which shows both of those the same way, by the same two keys, so the poster and a member's check name the same product.
+- A test reads `tests/fixtures/scope/channel-advisories.json`, which names for every channel product the last advisory its vendor published that names it, and fails when no authority of that product covers it or the ruleset does not read its package as that product. A product with none says why.
+
+What a member sees. GHSA-9c7f-cw7v-hw39 posts as a notice to the catalog channel and the catalog page, and is counted in the weekly summary on the feed. A member's CLI reads only the feed and critical channels, so it does not receive the notice and checks nothing about it. GitHub's database has no entry for it, so the poster has no structured reading to set a level, and the page's severity word sets none. A Cursor advisory the poster posts to the feed is checked by a member's CLI of this release against `cursor/cursor`, under either of GitHub's spellings of the package. For a later Cursor advisory whose fields the ruleset rates higher (a code-execution CWE with a fix), the poster still posts only a notice, which the CLI does not receive; ai-tools-alerts#m50q is the poster reading those fields.
+
 ## 0.8.4 — 2026-12-14
 
 An advisory that states several affected ranges, each with its own fix, was published as one of its ranges with another range's fix, and a reader refused the narrowing (ai-tools-alerts#431b). Poster only. No wire format, schema, manifest, ruleset or scope file change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. The ledger gains nothing, so a rollback reinstalls the 0.8.3 executable over the live state (never an older copy of the state).

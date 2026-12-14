@@ -1,0 +1,22 @@
+{
+  "description": "For each channel product of spec/scope.json (an entry with identities of its own, or a component), the last advisory its vendor published that names it, and the package it names as GitHub's advisory API states it (ecosystem:name, the ecosystem empty or 'other' outside GitHub's registries), read 2026-12-14 (ai-tools-alerts#36r3). tests/poster/test_channel_authority.py requires an authority of that product to cover the URL and the ruleset to read the package as that product. advisory null: no advisory names it; why says what it posts from. When a vendor publishes somewhere new, update the row and the scope file together.",
+  "products": {
+    "Claude Code": {"advisory": "https://github.com/anthropics/claude-code/security/advisories/GHSA-5xjx-9qx6-jcrv", "package": "npm:@anthropic-ai/claude-code"},
+    "Codex": {"advisory": "https://github.com/openai/codex/security/advisories/GHSA-w5fx-fh39-j5rw", "package": "npm:@openai/codex"},
+    "Cursor": {"advisory": "https://github.com/cursor/cursor/security/advisories/GHSA-9c7f-cw7v-hw39", "package": "other:Cursor"},
+    "Gemini CLI": {"advisory": "https://github.com/google-github-actions/run-gemini-cli/security/advisories/GHSA-wpqr-6v78-jr5g", "package": "npm:@google/gemini-cli"},
+    "Hermes": {"advisory": "https://github.com/NousResearch/hermes-agent/security/advisories/GHSA-rfch-f32v-386j", "package": "pip:hermes-agent"},
+    "OpenClaw": {"advisory": "https://github.com/openclaw/openclaw/security/advisories/GHSA-pw3x-g8v8-fvj2", "package": "npm:openclaw"},
+    "mcp-server-git": {"advisory": "https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-74v6-p7q4-hj96", "package": "pip:mcp-server-git"},
+    "mcp-server-fetch": {"advisory": "https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-hv7x-73r7-c6pf", "package": "pip:mcp-server-fetch"},
+    "mcp-server-time": {"advisory": null, "why": "No advisory names it. Its vendor publishes its siblings' advisories in modelcontextprotocol/servers, which is its authority."},
+    "@modelcontextprotocol/server-filesystem": {"advisory": "https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-74fx-4rhc-wgcp", "package": "npm:@modelcontextprotocol/server-filesystem"},
+    "@modelcontextprotocol/server-memory": {"advisory": "https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-72p8-6x4x-6673", "package": "npm:@modelcontextprotocol/server-memory"},
+    "@modelcontextprotocol/server-everything": {"advisory": "https://github.com/modelcontextprotocol/servers/security/advisories/GHSA-669j-gr7x-36h5", "package": "npm:@modelcontextprotocol/server-everything"},
+    "@modelcontextprotocol/server-sequential-thinking": {"advisory": null, "why": "No advisory names it. Its vendor publishes its siblings' advisories in modelcontextprotocol/servers, which is its authority."},
+    "mcp-remote": {"advisory": null, "why": "Its repository has published no advisory. Its one advisory, GHSA-6xpm-ggf7-wc3p (CVE-2025-6514), is a GitHub database entry made from a third party's report, which is no vendor's location; it posts from CISA KEV only."},
+    "ClawHub and skills.sh": {"advisory": null, "why": "The entry stands for agent skills of any publisher, not one vendor's product; a skill's advisory is the publisher's, and a ClawHub or skills.sh one is posted under that component."},
+    "ClawHub": {"advisory": "https://github.com/openclaw/clawhub/security/advisories/GHSA-4c7q-g7xf-5628", "package": "other:openclaw/clawhub"},
+    "skills.sh": {"advisory": null, "why": "No advisory for it has been published in any repository or in GitHub's database, so no location is known to list; it posts from CISA KEV only."}
+  }
+}

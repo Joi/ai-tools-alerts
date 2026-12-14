@@ -66,7 +66,8 @@ def test_the_repositories_are_the_scope_file_s():
     assert rs.repositories("Claude Code") == (CC_REPO,)  # not anthropic.com/, which is no repository
     assert rs.repositories("Docker") == ("docker/cli", "moby/moby")
     assert rs.repositories("containerd") == ("containerd/containerd",)  # a component's own, not its entry's
-    assert rs.repositories("Cursor") == ()
+    assert rs.repositories("Cursor") == ("cursor/cursor",)  # 36r3: not cursor.com/, which is no repository
+    assert rs.repositories("Mcp-remote") == () and rs.repositories("mcp-remote") == ()  # authority: none
     assert rs.repositories("MCP servers and clients") == ("modelcontextprotocol/servers",)  # a former name
     assert rs.repositories("no such product") == () and rs.repositories(None) == ()
     for name in rs.products():  # every one is a repository the ruleset would call the vendor's own
@@ -114,10 +115,10 @@ def test_an_alias_and_a_cve_first_id_ask_no_repository(tmp_path):
 
 
 def test_a_product_with_no_repository_asks_none(tmp_path):
-    a = adv(products=("Cursor",))
+    a = adv(products=("mcp-remote",))
     n = Net()
     go(tmp_path, [a], n)
-    assert n.urls == [gurl(G1)] and one(tmp_path, a, "Cursor") == ("unknown", "unread")
+    assert n.urls == [gurl(G1)] and one(tmp_path, a, "mcp-remote") == ("unknown", "unread")
 
 
 def test_two_repositories_are_asked_in_order_and_the_first_record_ends_the_read(tmp_path):
@@ -497,3 +498,13 @@ def test_a_state_asked_about_as_a_lowering_is_read_from_the_repository_too(tmp_p
     go(tmp_path, [a, low], n, recheck=[low], now=NOW + verify.RETRY_S)
     assert one(tmp_path, low) == ("contradicted", "below-source")
     assert verify.lowering(a, "high", verify.load(tmp_path), NOW + verify.RETRY_S) is False
+
+
+@pytest.mark.parametrize("eco", ["other", ""])  # GitHub's API gives Cursor's advisories both
+def test_a_cursor_notice_is_confirmed_from_cursor_s_own_repository(tmp_path, eco):
+    """36r3: Cursor's advisories are repository advisories of cursor/cursor outside every
+    GitHub registry, which its global database does not hold; other:cursor is Cursor."""
+    a = adv(level="notice", products=("Cursor",))
+    n = net((rurl("cursor/cursor", G1), repo_adv(repo="cursor/cursor", pkgs=((eco, "Cursor"),), cwes=("CWE-347",))))
+    go(tmp_path, [a], n)
+    assert n.urls == [gurl(G1), rurl("cursor/cursor", G1)] and one(tmp_path, a, "Cursor") == ("confirmed", "match")

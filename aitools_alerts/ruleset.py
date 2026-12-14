@@ -36,7 +36,7 @@ __all__ = ["VERSION", "NONE", "RulesetError", "Support", "Ruleset", "Pin", "load
            "parse_claim", "parse_pin", "outdated", "check_claim", "source_of", "ordered",
            "cvss_metrics", "norm", "class_of", "index", "UNCONFIRMED_DAYS"]
 
-VERSION = 3  # the only ruleset version this reader evaluates (9kgk: levels by consequence)
+VERSION = 4  # the only ruleset version this reader evaluates (36r3: version 3's rules over a new scope file)
 # A check that could not confirm (confirmed_at unchanged, checked_at new) holds a level
 # no longer than this after the last confirmation. A constant until a ruleset version
 # carries it: a new key in spec/ruleset.json changes the digest the trust root pins.
@@ -478,8 +478,16 @@ class Ruleset:
             hit = self._index.get(norm(f["name"]).strip()) if f["name"] is not None else None
             return {hit.name: (hit, [])} if hit is not None else {}
         for p in f["packages"]:
-            key = f"{p['ecosystem']}:{p['name']}" if p["ecosystem"] else p["name"]
-            hit = self._index.get(norm(key).strip())
+            # 36r3: GitHub states a product outside every registry with the ecosystem
+            # "other" or none, and its page shows both as the Software label: either is
+            # the name alone or other:<name>, the keys the poster reads that block by.
+            # A name with ':' is never read alone: it would pose as a registry key
+            # (npm:..., as an empty ecosystem's name already may not, ``_packages``).
+            if p["ecosystem"] in ("", "other"):
+                keys = ((p["name"],) if ":" not in p["name"] else ()) + (f"other:{p['name']}",)
+            else:
+                keys = (f"{p['ecosystem']}:{p['name']}",)
+            hit = next((h for k in keys if (h := self._index.get(norm(k).strip())) is not None), None)
             if hit is not None:
                 out.setdefault(hit.name, (hit, []))[1].append(p)
         return out
