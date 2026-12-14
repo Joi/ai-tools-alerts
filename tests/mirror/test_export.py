@@ -1615,20 +1615,17 @@ def test_the_record_lives_beside_the_served_directory(lowered, tmp_path):
     result, text = _served_run(lowered, t0 + WAIT, 2)
     assert result["offers"] == "1 (reset)" and _row(text, "OpenSSH flaw")[0] == "critical"
     assert json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT}
-    before = sorted(p.name for p in lowered.out.iterdir())
-    link = lowered.out.parent / "link"
-    link.symlink_to(lowered.out)
-    outside = lowered.out.parent / "elsewhere.offers.json"
+    outside = lowered.out.parent / "elsewhere.json"
     outside.write_text("theirs")
-    (lowered.out / "to-outside.offers.json").symlink_to(outside)  # a link in out to a file outside it
-    before = sorted(p.name for p in lowered.out.iterdir())
-    for inside in (lowered.out / "x.offers.json", link / "x.offers.json", lowered.out / "to-outside.offers.json"):
-        lowered.put(lowered.ids, 9, now=t0 + WAIT + 60)
-        with pytest.raises(em.ExportError, match="must not be inside --out"):
-            lowered.run(lowered.rows, now=t0 + WAIT + 120, offers=inside)
-        assert sorted(p.name for p in lowered.out.iterdir()) == before and lowered.served().seq == 2
-    assert outside.read_text() == "theirs"
-
+    path.unlink()
+    path.symlink_to(outside)  # a link planted at the record's place is never followed
+    result, _ = _served_run(lowered, t0 + WAIT + 60, 3)
+    assert result["offers"] == "1 (reset)" and outside.read_text() == "theirs"
+    assert not path.is_symlink() and json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT + 60}
+    path.unlink()
+    os.mkfifo(path)  # nor does a FIFO there hold the export
+    result, _ = _served_run(lowered, t0 + WAIT + 120, 4)
+    assert result["offers"] == "1 (reset)" and path.is_file()
 
 @pytest.mark.parametrize("bad", [-1, True, 253402300800, 1.5, "1793865600"])
 def test_a_record_with_an_impossible_time_is_reset(lowered, bad):
@@ -1672,7 +1669,7 @@ def test_a_held_back_candidate_does_not_count(lowered):
 def test_a_checkpoint_that_lists_the_reply_but_not_its_root_starts_nothing(lowered):
     result, text = _served_run(lowered, NOW - 60, 1, ids=[lowered.ids[1]])
     level, li = _row(text, "OpenSSH flaw")
-    assert result["offers"] == "0" and level == "critical" and "not yet applied" not in li
+    assert result["offers"] == "0" and level == "critical" and "not yet applied" in li
 
 
 def test_a_checkpoint_without_a_valid_certificate_is_no_evidence(lowered):
@@ -1696,7 +1693,7 @@ def test_a_checkpoint_without_a_valid_certificate_is_no_evidence(lowered):
     bind_old_record(other)
     result = lowered.run(lowered.rows, now=t0 + 180)
     level, li = _row(page(lowered.env), "OpenSSH flaw")
-    assert level == "critical" and "not yet applied" not in li and result["offers"] == "0 (reset)"
+    assert level == "critical" and "not yet applied" in li and result["offers"] == "1"  # left as it is
     _served_run(lowered, t0 + 200, 3)
     bind_old_record(lowered.served().event)
     lowered.cert.write_text("{")
@@ -1729,7 +1726,7 @@ def test_no_record_is_written_when_the_export_refuses_or_has_no_checkpoint(lower
     assert not path.exists()
     result = run_export(lowered.env, rows_reader(lowered.rows), now=NOW + 10 * WAIT)  # no checkpoint key
     level, li = _row(page(lowered.env), "OpenSSH flaw")
-    assert level == "critical" and "not yet applied" not in li and not path.exists()
+    assert level == "critical" and "not yet applied" in li and not path.exists()
     assert result["offers"] == "0"
 
 
@@ -1748,26 +1745,20 @@ def test_a_second_export_waits_for_none(lowered, tmp_path):
     fd = em._lock(lowered.out)
     try:
         lowered.put(lowered.ids, 1, now=NOW - 60)
-        for offers in (None, tmp_path / "another.offers.json"):  # whatever record it names
-            with pytest.raises(em.ExportError, match="another export"):
-                lowered.run(lowered.rows, offers=offers)
+        with pytest.raises(em.ExportError, match="another export"):
+            lowered.run(lowered.rows)
         assert not (lowered.out / "index.html").exists()
     finally:
         os.close(fd)
     lowered.run(lowered.rows)
     assert (lowered.out / "index.html").exists()
-
-
-def test_offers_never_names_an_exporter_input(lowered):
-    """A record path that is the manifest, the certificate or the inbox checkpoint is refused
-    before anything is written: the input is never replaced."""
-    channels, manifest, _ = lowered.env
-    lowered.put(lowered.ids, 1, now=NOW - 60)
-    for p in (manifest, channels, lowered.cert, lowered.inbox / "checkpoint.json"):
-        before = p.read_bytes()
-        with pytest.raises(em.ExportError, match="ending in .offers.json"):
-            lowered.run(lowered.rows, offers=p)
-        assert p.read_bytes() == before
+    lock = lowered.out.parent / (lowered.out.name + ".export.lock")
+    lock.unlink()
+    lock.symlink_to(lowered.out / "manifest.json")  # a link at the lock's place: refused, nothing written
+    before = (lowered.out / "manifest.json").read_bytes()
+    with pytest.raises(em.ExportError, match="lock cannot be opened"):
+        lowered.run(lowered.rows)
+    assert (lowered.out / "manifest.json").read_bytes() == before
 
 
 def test_without_a_checkpoint_key_the_record_is_kept_and_nothing_applies(lowered):
@@ -1779,7 +1770,7 @@ def test_without_a_checkpoint_key_the_record_is_kept_and_nothing_applies(lowered
     before = path.read_bytes()
     result = run_export(lowered.env, rows_reader(lowered.rows), now=t0 + 60)  # no --checkpoint-key
     level, li = _row(page(lowered.env), "OpenSSH flaw")
-    assert level == "critical" and "not yet applied" not in li and path.read_bytes() == before
+    assert level == "critical" and "not yet applied" in li and path.read_bytes() == before
 
 
 def test_the_record_is_written_after_the_served_files_and_only_when_it_changes(lowered, monkeypatch):
@@ -1808,25 +1799,6 @@ def test_a_record_bound_to_a_checkpoint_no_longer_vouched_for_is_reset(lowered):
     assert _row(text, "OpenSSH flaw")[0] == "critical"
 
 
-def test_offers_is_never_a_link_or_an_input_under_the_suffix(lowered, tmp_path):
-    channels, manifest, _ = lowered.env
-    renamed = tmp_path / "manifest.offers.json"  # an input that carries the suffix
-    renamed.write_bytes(manifest.read_bytes())
-    link = tmp_path / "record.offers.json"
-    link.symlink_to(manifest)  # a record path that is a link to an input
-    lowered.put(lowered.ids, 1, now=NOW - 60)
-    before = manifest.read_bytes()
-    with pytest.raises(em.ExportError, match="a link or one of the exporter's inputs"):
-        lowered.run(lowered.rows, offers=link)
-    channels_, _, out = lowered.env
-    with pytest.raises(em.ExportError, match="a link or one of the exporter's inputs"):
-        em.export(channels_, renamed, out, rows_reader(lowered.rows), now=NOW, checkpoint_key=lowered.cert,
-                  inbox=lowered.inbox, offers=renamed)
-    with pytest.raises(em.ExportError, match="a link or one of the exporter's inputs"):
-        lowered.run(lowered.rows, offers=lowered.inbox / "x.offers.json")
-    assert manifest.read_bytes() == before and renamed.read_bytes() == before
-
-
 def test_a_published_checkpoint_dated_ahead_is_no_evidence(lowered):
     """Signed by the certified key and bound to the record, but issued past the clock skew
     a checkpoint may have: it lends no time."""
@@ -1837,3 +1809,36 @@ def test_a_published_checkpoint_dated_ahead_is_no_evidence(lowered):
         json.dumps({"version": 1, "checkpoint": ahead["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
     lowered.run(lowered.rows, now=t0)  # no candidate in the inbox
     assert _row(page(lowered.env), "OpenSSH flaw")[0] == "critical"
+
+
+def test_an_entry_the_bound_checkpoint_did_not_list_is_dropped(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, ids=[lowered.ids[0]])  # the root only
+    path = em.default_offers_path(lowered.out)
+    path.write_text(json.dumps({"version": 1, "checkpoint": lowered.served().event["id"],
+                                "offers": {lowered.ids[1]: t0 - WAIT}}))
+    result, text = _served_run(lowered, t0 + 60, 2)
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+    assert json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + 60}
+
+
+@pytest.mark.parametrize("doc", [{"version": True}, {"version": 1.0}, {"version": 1, "checkpoint": None}])
+def test_a_record_of_another_shape_is_reset(lowered, doc):
+    _served_run(lowered, NOW - 60, 1)
+    path = em.default_offers_path(lowered.out)
+    full = {"version": 1, "checkpoint": lowered.served().event["id"], "offers": {lowered.ids[1]: NOW - 60}}
+    path.write_text(json.dumps({**full, **doc}))
+    assert em.load_offers(path) == ({}, None, "reset")
+
+
+def test_a_copy_whose_lowering_no_checkpoint_lists_yet_keeps_the_row_up(lowered):
+    post = _adv_post("Skewed", "AITA-TEST-0205", "critical")
+    feed, crit = ev(BOT_SEC, post, 1793865601), ev(BOT_SEC, post, 1793865600, ch="critical")
+    low_f = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", feed["id"], "", "root")])
+    low_c = ev(BOT_SEC, _bot_patch(level="high"), 1793865640, tags=[("e", crit["id"], "", "root")], ch="critical")
+    t0 = NOW - 60
+    listed = [feed["id"], crit["id"], low_f["id"]]  # the copy's reply is exported but not yet listed
+    _served_run(lowered, t0, 1, listed, [feed, low_f], [crit, low_c])
+    _, text = _served_run(lowered, t0 + WAIT, 2, listed, [feed, low_f], [crit, low_c])
+    level, li = _row(text, "Skewed")
+    assert level == "critical" and "lowering to high published, not yet applied" in li

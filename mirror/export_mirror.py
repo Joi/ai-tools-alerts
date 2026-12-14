@@ -763,59 +763,63 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 def default_offers_path(out) -> Path:
-    """Beside the served directory, never in it: ``<out>.offers.json``."""
+    """The record's one place: ``<out>.offers.json`` beside the served directory, never in
+    it, and never named by a caller, so it can be no input and no served file."""
     out = Path(out).resolve()
     return out.parent / (out.name + ".offers.json")
 
 
+def _open_regular(path: Path, flags: int) -> int:
+    """os.open without following a link and without blocking on a FIFO; OSError unless
+    the result is a regular file."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("not a regular file")
+    return fd
+
+
 def load_offers(path) -> tuple[dict, str | None, str]:
     """(the record, the id of the served checkpoint it was last brought up to or None,
-    "" or "reset"). No file: an empty record. A file that cannot be read, is not the
-    record, or holds any entry that is not a reply id with an issue time (an integer,
-    never a boolean, from 0 to 9999-12-31), is read as empty ("reset"): every lowering
-    then waits its 72 hours again, so the page shows the higher level a while longer,
-    never a lower one sooner."""
+    "" or "reset"). No file: an empty record. A file that cannot be read (a link, a FIFO,
+    anything but a regular file), is not the record, or holds any entry that is not a
+    reply id with an issue time (an integer, never a boolean, from 0 to 9999-12-31), is
+    read as empty ("reset"): every lowering then waits its 72 hours again, so the page
+    shows the higher level a while longer, never a lower one sooner."""
     try:
-        with open(path, "rb") as f:
-            raw = f.read(OFFERS_MAX_READ + 1)
+        fd = _open_regular(Path(path), os.O_RDONLY)
     except FileNotFoundError:
         return {}, None, ""
     except OSError:
         return {}, None, "reset"
+    with os.fdopen(fd, "rb") as f:
+        try:
+            raw = f.read(OFFERS_MAX_READ + 1)
+        except OSError:
+            return {}, None, "reset"
     try:
         doc = json.loads(raw.decode("utf-8")) if len(raw) <= OFFERS_MAX_READ else None
     except (ValueError, RecursionError):
         doc = None
-    ok = isinstance(doc, dict) and doc.get("version") == OFFERS_VERSION
+    ok = isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == OFFERS_VERSION
     rec, bound = (doc.get("offers"), doc.get("checkpoint")) if ok else (None, None)
-    if not isinstance(rec, dict) or not (bound is None or isinstance(bound, str) and _HEX64.fullmatch(bound)) \
+    if not isinstance(rec, dict) or not (isinstance(bound, str) and _HEX64.fullmatch(bound)) \
             or not all(isinstance(k, str) and _HEX64.fullmatch(k) and type(v) is int and 0 <= v <= cpt.MAX_TIME
                        for k, v in rec.items()):
         return {}, None, "reset"
     return dict(rec), bound, ""
 
 
-def _inside(path: Path, out: Path) -> bool:
-    """``path`` is ``out`` or in it, read as written or with every symlink followed:
-    a link in the served directory to a file outside would serve that file."""
-    out_real = out.resolve()
-    for p, o in ((Path(os.path.abspath(path)), Path(os.path.abspath(out))), (path.resolve(), out_real),
-                 (Path(os.path.abspath(path)), out_real)):
-        if p == o or o in p.parents:
-            return True
-    return False
-
-
 def _lock(out: Path):
-    """Hold an exclusive lock beside the served directory for the whole export, whatever
-    record it names, so two exports of one mirror never read the same checkpoint and each
-    publish past the other. Raises ExportError when another export holds it."""
+    """Hold an exclusive lock beside the served directory for the whole export, so two
+    exports of one mirror never read the same checkpoint and each publish past the other.
+    The lock file is never a link. Raises ExportError when another export holds it."""
     import fcntl
     out = Path(out).resolve()
     try:
-        fd = os.open(out.parent / (out.name + ".export.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fd = _open_regular(out.parent / (out.name + ".export.lock"), os.O_RDWR | os.O_CREAT)
     except OSError as e:
-        raise ExportError(f"the record's lock cannot be opened ({e.__class__.__name__})") from None
+        raise ExportError(f"the export lock cannot be opened ({e.__class__.__name__})") from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -824,13 +828,9 @@ def _lock(out: Path):
     return fd
 
 
-def save_offers(path, record: dict, bound: str, out: Path) -> None:
+def save_offers(path: Path, record: dict, bound: str) -> None:
     """Write the record, bound to the served checkpoint ``bound``, atomically (temp file,
-    fsync, mode 0600, os.replace). Raises OSError for a path inside the served directory."""
-    path = Path(path)
-    if _inside(path, out) or os.path.islink(path):
-        raise OSError("the record of lowerings must not be in the served directory or a link")
-    path = Path(os.path.abspath(path))
+    fsync, mode 0600, os.replace, which replaces a link at the path, never its target)."""
     data = json.dumps({"version": OFFERS_VERSION, "checkpoint": bound, "offers": dict(sorted(record.items()))},
                       indent=1).encode("utf-8") + b"\n"
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
@@ -871,24 +871,42 @@ def _served(published_now, published, cert_raw, m, now: int):
     evidence. None: no checkpoint counts."""
     if published_now is not None:
         return published_now
-    if published is None or cert_raw is None:
-        return None
-    try:
-        cert = cpt.load_cert(cert_raw)
-    except cpt.CheckpointError:
-        return None
-    if not cpt.verify_checkpoint(published, cert) or cpt.checkpoint_problem(published, m, now) is not None:
+    if not _vouched(published, cert_raw) or cpt.checkpoint_problem(published, m, now) is not None:
         return None
     return published
 
 
+def _vouched(published, cert_raw) -> bool:
+    """The checkpoint is signed by the key the certificate this run serves names."""
+    if published is None or cert_raw is None:
+        return False
+    try:
+        return cpt.verify_checkpoint(published, cpt.load_cert(cert_raw))
+    except cpt.CheckpointError:
+        return False
+
+
+def _unapplied(raw, st) -> str | None:
+    """The level a relay-bot lowering (or withdrawal) published on this thread would bring it
+    to, while it is not applied: ``st.waiting``, or, for one no served checkpoint has listed
+    yet, the level it offers. None when none is pending or a curator governs the thread."""
+    if st.waiting is not None:
+        return st.waiting
+    low = pull.unchecked_level(raw)
+    if raw.offered_by is None or low in (None, pull.NONE) or st.curated or st.retracted:
+        return None
+    return low if pull._RANK.get(st.adv.level, 0) > pull._RANK.get(low, 0) else None
+
+
 def _pending_note(raw, st) -> str:
-    """The row's note for a relay-bot lowering or withdrawal published and not yet applied."""
-    if st.waiting is None:
+    """The row's note for a relay-bot lowering or withdrawal published and not yet applied,
+    whether or not a served checkpoint lists it yet."""
+    low = _unapplied(raw, st)
+    if low is None:
         return ""
     if raw.offered == pull.WITHDRAWN:
         return "withdrawal published, not yet applied"
-    return f"lowering to {st.waiting} published, not yet applied"
+    return f"lowering to {low} published, not yet applied"
 
 
 def _source(adv) -> tuple[str, bool]:
@@ -946,10 +964,11 @@ def index_doc(events: dict[str, list[dict]], m, channels: dict, now: int,
         # with its note, never below it
         # A curator's word on the representative (a hold in force, or its own post) stands.
         rank = pull._RANK.get
-        waiting = [(r, x) for r, x in g if x.waiting is not None and rank(x.adv.level, 0) >= rank(t.adv.level, 0)]
+        waiting = [(r, x, _unapplied(r, x)) for r, x in g]
+        waiting = [w for w in waiting if w[2] is not None and rank(w[1].adv.level, 0) >= rank(t.adv.level, 0)]
         if waiting and not t.curated:
-            raw, top = max(waiting, key=lambda p: rank(p[1].adv.level, 0))
-            t = replace(t, adv=replace(t.adv, level=top.adv.level), waiting=top.waiting)
+            raw, top, low = max(waiting, key=lambda w: rank(w[1].adv.level, 0))
+            t = replace(t, adv=replace(t.adv, level=top.adv.level), waiting=low)
         note = _pending_note(raw, t)
         rows_of.append((t, any(x.retracted for _, x in g), min(created[x.root_id] for _, x in g), note))
     rows_of.sort(key=lambda r: (r[2], r[0].root_id), reverse=True)
@@ -1047,7 +1066,7 @@ def write_atomic(out: Path, name: str, data: bytes) -> None:
 
 
 def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_URL, now=None,
-           root_pub=None, checkpoint_key=None, inbox=None, catalog=None, offers=None) -> dict:
+           root_pub=None, checkpoint_key=None, inbox=None, catalog=None) -> dict:
     started = time.monotonic()
     out = Path(out)
     if not out.is_dir():
@@ -1060,19 +1079,7 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
         raise ExportError("--mirror-url must be an https URL with a host")
     if not mirror_url.endswith("/"):
         mirror_url += "/"
-    offers_path = Path(offers) if offers is not None else default_offers_path(out)
-    if not offers_path.name.endswith(".offers.json"):  # never one of the exporter's inputs
-        raise ExportError("--offers must name a file ending in .offers.json")
-    if _inside(offers_path, out):
-        raise ExportError("--offers must not be inside --out: it is never served")
-    # Never an alias of an input: the record is replaced in place, so it must be no link,
-    # and no file or directory the export reads.
-    inputs = [channels_path, manifest_path, root_pub if root_pub is not None else ROOT_PUB, checkpoint_key,
-              catalog if catalog is not None else CATALOG_SPEC]
-    real = Path(os.path.realpath(offers_path))
-    if os.path.islink(offers_path) or any(p is not None and Path(os.path.realpath(p)) == real for p in inputs) \
-            or (inbox is not None and _inside(real, Path(inbox))):
-        raise ExportError("--offers must not be a link or one of the exporter's inputs")
+    offers_path = default_offers_path(out)
     lock = _lock(out)
     try:
         return _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, checkpoint_key, inbox,
@@ -1112,12 +1119,18 @@ def _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, c
     # 0qbp: the checkpoint readers hold after this run, and the record of lowerings it lists
     served = _served(cand if cand_raw is not None else None, published, cert_raw, m, now)
     record, bound, offers_note = load_offers(offers_path)
-    # The record carries over only from the checkpoint it was brought up to, and only while that
-    # checkpoint still counts as evidence: a served checkpoint the record never saw, or one this
-    # run's certificate does not vouch for (a key rotation), starts every wait again.
-    if record and (bound != (published.event["id"] if published is not None else None)
-                   or _served(None, published, cert_raw, m, now) is None):
-        record, offers_note = {}, "reset"
+    loaded = dict(record)
+    # The record carries over only from the checkpoint it was brought up to, only while the
+    # served certificate still vouches for that checkpoint (not after a key rotation), and only
+    # for replies that checkpoint listed: a served checkpoint the record never saw, or one the
+    # certificate does not vouch for, starts every wait again. Judged only when a checkpoint
+    # counts this run; without one the record is left as it is.
+    if served is not None and record:
+        if bound != (published.event["id"] if published is not None else None) \
+                or not _vouched(published, cert_raw):
+            record, offers_note = {}, "reset"
+        else:
+            record = {i: at for i, at in record.items() if i in published.events}
     if served is not None:
         union = {e["id"]: e for name in sorted(events) for e in events[name]}
         record = pull.offers(_raw_threads(union, m, now), record, served.created_at, served.events)
@@ -1140,9 +1153,9 @@ def _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, c
     files.append((ATOM_JA["file"], atom_ja))
     for fname, data in files:
         write_atomic(out, fname, data)
-    if served is not None and (record, served.event["id"]) != load_offers(offers_path)[:2]:
+    if served is not None and (record, served.event["id"]) != (loaded, bound):
         try:  # a run that changes nothing writes nothing
-            save_offers(offers_path, record, served.event["id"], out)
+            save_offers(offers_path, record, served.event["id"])
         except OSError:
             offers_note = "unsaved"  # the next run finds the record bound to an older checkpoint
     # Last, and on its own: nothing above waits for it or depends on it (q03f).
@@ -1181,8 +1194,6 @@ def main(argv=None) -> int:
                     "key; published when valid (absent file: nothing is published, as before)")
     ap.add_argument("--inbox", help="directory where mirror-put stores the poster's checkpoint.json; it is "
                     "published only after it verifies under --checkpoint-key")
-    ap.add_argument("--offers", help="the record of relay-bot lowerings the served checkpoints listed, kept "
-                    "between runs; never inside --out (default: <out>.offers.json beside it)")
     ap.add_argument("--catalog", help="the catalog channel file (default: spec/catalog-channel.json in this "
                     "checkout; absent: no catalog.json is written)")
     args = ap.parse_args(argv)
@@ -1196,8 +1207,7 @@ def main(argv=None) -> int:
                 raise ExportError("--psql-cmd is empty")
             reader = psql_reader(prefix)
         result = export(args.channels, args.manifest, args.out, reader, args.mirror_url,
-                        checkpoint_key=args.checkpoint_key, inbox=args.inbox, catalog=args.catalog,
-                        offers=args.offers)
+                        checkpoint_key=args.checkpoint_key, inbox=args.inbox, catalog=args.catalog)
     except ExportError as e:
         print(f"export_mirror: {e}; nothing written", file=sys.stderr)
         return 1
