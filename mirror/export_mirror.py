@@ -91,8 +91,8 @@ CHAT_KIND = 9  # NIP-29 group chat message: the only kind posters and curators s
 REPO_URL = "https://github.com/Joi/ai-tools-alerts"
 # The release the README pins: a signed tag and the commit it must resolve to. A release commit
 # cannot name its own hash, so these name the latest release that existed when they were written.
-RELEASE_TAG = "v0.8.3"
-RELEASE_COMMIT = "388c1b028f81932f09d5c0bd27ed19353cd0b0fd"
+RELEASE_TAG = "v0.8.4"
+RELEASE_COMMIT = "a1cbdb2b2429733d34229c412c608cf73bf64a78"
 PIPX_LINE = f"pipx install git+{REPO_URL}@{RELEASE_COMMIT}"  # README's, verbatim
 VERIFY_URL = REPO_URL + "#verify-the-release"
 RELEASE_SIGNER_FP = "SHA256:DS1FNZqf0HglC1QEQ50LS4AJny8P8MxvrHRj4vPEqaA"  # the key in trust/allowed_signers

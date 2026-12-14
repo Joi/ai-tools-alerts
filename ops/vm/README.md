@@ -6,15 +6,15 @@ Created 2026-11-05 under jibot-code#wpbd.
 
 ## Release files
 
-Every file this page installs on the VM comes from a verified release, never from a working checkout or a branch. The pinned release is `v0.8.3`, commit `388c1b028f81932f09d5c0bd27ed19353cd0b0fd`, the same pin as the top-level README. Export it once and take every file below from `$rel`:
+Every file this page installs on the VM comes from a verified release, never from a working checkout or a branch. The pinned release is `v0.8.4`, commit `a1cbdb2b2429733d34229c412c608cf73bf64a78`, the same pin as the top-level README. Export it once and take every file below from `$rel`:
 
 ```bash
 unset rel
 c=<ai-tools-alerts checkout>
 git -C "$c" fetch --tags origin &&
-  git -C "$c" -c gpg.ssh.allowedSignersFile=trust/allowed_signers tag -v v0.8.3 &&   # the principal and fingerprint in the README
-  test "$(git -C "$c" rev-parse 'v0.8.3^{commit}')" = 388c1b028f81932f09d5c0bd27ed19353cd0b0fd &&
-  d="$(mktemp -d)" && git -C "$c" archive -o "$d/release.tar" 388c1b028f81932f09d5c0bd27ed19353cd0b0fd && tar -x -C "$d" -f "$d/release.tar" &&
+  git -C "$c" -c gpg.ssh.allowedSignersFile=trust/allowed_signers tag -v v0.8.4 &&   # the principal and fingerprint in the README
+  test "$(git -C "$c" rev-parse 'v0.8.4^{commit}')" = a1cbdb2b2429733d34229c412c608cf73bf64a78 &&
+  d="$(mktemp -d)" && git -C "$c" archive -o "$d/release.tar" a1cbdb2b2429733d34229c412c608cf73bf64a78 && tar -x -C "$d" -f "$d/release.tar" &&
   rm "$d/release.tar" && test -f "$d/mirror/export_mirror.py" && rel="$d" ||
   echo 'VERIFICATION FAILED: install nothing'
 ```
@@ -99,7 +99,7 @@ Do not use `--template`: it resolves desktop-app templates.
 The mirror exporter on the VM runs from a pinned commit of this repo, never a clone the VM pulls. cell-fleet's `ops/buzz/compose-overlays/buzz-aitools/install-mirror.sh <dir>` ships `aitools_alerts/`, `mirror/`, `spec/` and `trust/` from a local directory as they are on disk, unpacks them into a new `~/.ai-tools-alerts.d/<id>`, and points the `~/ai-tools-alerts` symlink at it. It does not check git state, so give it the verified export from Release files (above), not a working checkout that may hold local edits:
 
 ```bash
-./install-mirror.sh "${rel:?}"   # record 388c1b028f81932f09d5c0bd27ed19353cd0b0fd on the kata issue
+./install-mirror.sh "${rel:?}"   # record a1cbdb2b2429733d34229c412c608cf73bf64a78 on the kata issue
 ```
 
 The installer's `<id>` is a timestamp, so the recorded sha is the only note of what is deployed. From v0.8.2 the exporter also keeps `alerts-mirror.offers.json` beside the served directory (never in it): the record of relay-bot lowerings its served checkpoints listed, which dates the 72 hours before the page applies one. Deleting it is safe: every pending lowering waits 72 hours again. Older releases ignore it, so a rollback leaves it in place. The exporter publishes `trust/root.pub` from the deployed copy as `https://buzz.ai-tools.md/alerts/root.pub`, beside `manifest.json`, so a reader can compare the root with GitHub's.
@@ -110,7 +110,7 @@ Until ai-tools-alerts#vzc3 the poster also sent each post through this route, as
 
 What remains is a put-only route for the feed checkpoint (ai-tools-alerts#nfm3), a signed document the relay does not store. It holds no key. The vzc3 removal took the whole route off the VM; the checkpoint's rollout installs it again with the steps below.
 
-The release pinned in Release files above (v0.8.3) carries this route, as v0.1.6, v0.1.7, v0.1.8, v0.2.0, v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1 and v0.8.2 did. Every release before v0.1.6 predates this route: v0.1.5's guard still allows the retired send shape and has no `mirror-put`. Take every file of this section from the `$rel` the Release files block sets. Before installing anything, check that export, and stop if either check fails:
+The release pinned in Release files above (v0.8.4) carries this route, as v0.1.6, v0.1.7, v0.1.8, v0.2.0, v0.2.1, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.8.2 and v0.8.3 did. Every release before v0.1.6 predates this route: v0.1.5's guard still allows the retired send shape and has no `mirror-put`. Take every file of this section from the `$rel` the Release files block sets. Before installing anything, check that export, and stop if either check fails:
 
 ```bash
 test -f "${rel:?}/ops/vm/mirror-put" &&
