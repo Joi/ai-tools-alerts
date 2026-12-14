@@ -126,10 +126,14 @@ class Candidate:
     # entry's shortDescription), read for the model's wording only (c6ak). Never kept
     # in the state file: a deferred candidate is admitted again, which reads it again.
     source_text: str | None = None
+    # 431b: the vendor states a different fix for each of the product's ranges
+    # (``rules.Evidence.per_range``): a post states no fixed version. Never kept in the
+    # state file: a deferred candidate is admitted again, which reads it again.
+    fix_per_range: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        del d["severity_word"], d["readings"], d["source_text"]
+        del d["severity_word"], d["readings"], d["source_text"], d["fix_per_range"]
         d["aliases"] = list(self.aliases)
         d["sources"] = [asdict(s) for s in self.sources]
         return d

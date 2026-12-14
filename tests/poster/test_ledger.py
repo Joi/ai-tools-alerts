@@ -630,3 +630,23 @@ def test_leaving_the_withdrawn_state_makes_an_ended_thread_an_ordinary_one(tmp_p
         assert e.ended == "high" and e.withdrawn == ["feed"]
         e = led.record_reply("e1", adv_for(cand(), "high"), {"feed": "r2"}, now=T0 + 2 * DAY, withdrawn=False)
         assert e.ended is None and e.withdrawn is None and e.changed[-1] == T0 + 2 * DAY
+
+
+def test_a_fix_per_range_comes_with_its_reads_fix_and_a_group_never_has_one():  # 431b
+    read = cand(id="GHSA-pw3x-g8v8-fvj2", aliases=("CVE-2026-0001",), fixed="2026.11.4",
+                affected=">=2026.9.2,<2026.11.4", fix_per_range=True)
+    bare = cand()  # a sighting that read no box
+    for order in ([read, bare], [bare, read]):
+        (m, _), = ledger.merge([pair(x) for x in order])
+        assert (m.fixed, m.affected, m.fix_per_range) == ("2026.11.4", ">=2026.9.2,<2026.11.4", True)
+    other = cand(id="GHSA-2222-3333-4444", fixed="2026.11.4", affected="<2026.11.4")  # fixed by the same release
+    for order in ([read, other], [other, read]):
+        (m, _), = ledger.merge([pair(x) for x in order])
+        assert m.fix_per_range is False and m.fixed == "2026.11.4"  # faxq: one fix covers the group
+
+
+def test_a_deferred_fix_per_range_is_kept_without_the_flag():  # 431b: admitted, and so read, again
+    from aitools_alerts.poster import inputs
+    c = cand(fixed="2026.11.4", affected="<2026.11.4", fix_per_range=True)
+    assert "fix_per_range" not in c.to_dict()
+    assert inputs.candidate_from(c.to_dict()) == replace(c, fix_per_range=False)

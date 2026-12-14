@@ -242,3 +242,44 @@ def test_offers_records_the_narrowing_reply_under_the_checkpoint_that_lists_it(m
     assert pull.offers(ts, {reply["id"]: AT + 100}, None, None) == {reply["id"]: AT + 100}  # no checkpoint: unchanged
     narrow(mirror, root, CC, at=AT + 10)  # the offer ends
     assert pull.offers([thread(mirror)], {reply["id"]: AT + 100}, AT + 500, both) == {}
+
+
+# ---------------------------------------------------------------- 431b: the OpenClaw thread
+def test_the_openclaw_correction_ends_the_refused_narrowing_and_still_matches_2026_11_2(mirror):
+    """GHSA-pw3x-g8v8-fvj2: posted with one range and no fix; the 12-04 reply gave that range
+    beside the other range's fix, which a member's check refuses. The correction states the
+    range covering both and no fixed version: the check confirms it, the reply stands for
+    everything the thread showed, so it is no narrowing, and 2026.11.2 still matches."""
+    from aitools_alerts import check as member_check, verify
+    from aitools_alerts.inventory import Installed, Inventory
+    from aitools_alerts.schema import Action
+    root_p = dict(name="Claude Code", ecosystem="claude-code", affected=">=2026.9.2,<2026.10.33", fixed=None)
+    wrong_p = dict(root_p, fixed="2026.11.4")
+    fixed_p = dict(root_p, affected=">=2026.9.2,<2026.11.4")
+    root = bot_root(mirror, id="GHSA-pw3x-g8v8-fvj2", level="high", products=[Product(**root_p)], actions=[])
+    mirror.reply(mirror.bot_sec, root, mirror.patch_text(
+        products=[wrong_p], actions=[{"verb": "upgrade", "target": "Claude Code", "value": "2026.11.4"}]),
+        created_at=AT)
+    before = thread(mirror)
+    source = {"Claude Code": [[">=2026.9.2,<2026.10.33", "2026.10.33"], [">=2026.11.1,<2026.11.4", "2026.11.4"]]}
+    cache = {"results": {verify.state_key(pull.widest(before)): {"ranges": source, "whole": True, "at": AT}}}
+
+    def member(t):
+        c = says(None)
+        c.narrowing = lambda adv, products, shown: verify.narrowing(adv, products, cache, AT + 60, shown)
+        return pull.standing(t, AT + 60, c)
+
+    assert before.narrowed == (Product(**wrong_p),) and member(before).narrow_refused
+    # the correction, asked about as the check asks: the widest state, and what the thread shows
+    assert verify.narrowing(pull.widest(before), [Product(**fixed_p)], cache, AT + 60, before.wide.products) is True
+    mirror.reply(mirror.bot_sec, root, mirror.patch_text(products=[fixed_p], actions=[]), created_at=AT + 10)
+    after = thread(mirror)
+    assert (after.narrowed, after.narrowed_by) == (None, None)
+    t = member(after)
+    assert not t.narrow_refused and not t.narrow_waiting
+    assert Product(**fixed_p) in t.adv.products
+    assert Action("upgrade", "Claude Code", "2026.11.4") in t.adv.actions  # actions only widen
+    def on(version):
+        inv = Inventory(products={"claude-code": [Installed("Claude Code", version, "/invented")]})
+        return [m for m in member_check.match([t.adv], inv) if m.reason == member_check.AFFECTED]
+    assert on("2026.11.2") and not on("2026.11.4")

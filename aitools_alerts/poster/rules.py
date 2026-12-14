@@ -186,7 +186,8 @@ def level_for(c: Candidate, scope: schema.ScopeEntry, source_ok: bool) -> tuple[
     fields = _fields_level(c, scope)
     if rs.rank(fields) > rs.rank(level):
         level, reason = fields, "fields"
-    fixed = compose.schema_fixed(c.fixed)
+    # 431b: a fix per range publishes no fixed version, so it is no upgrade action either
+    fixed = None if getattr(c, "fix_per_range", False) is True else compose.schema_fixed(c.fixed)
     # a fix the schema cannot say is still a fix: no "stop using" then, so a critical posts at high
     action = ("upgrade", scope.name, fixed) if fixed else None if compose.fix_unexpressed(c) \
         else ("stop_using", scope.name, None)
@@ -617,6 +618,56 @@ def _highest(patched) -> str | None:
     return max(found, key=versions.parse) if found else None
 
 
+def _fixes(patched) -> list | None:
+    """431b: every distinct version the blocks' "Patched versions" name, in version order
+    (one per ``versions.parse`` key, so 2.1 and 2.1.0 are one), or None when a block states
+    none or one is not a version the schema can say."""
+    found: dict = {}
+    for value in patched:
+        tokens = [t for t in re.split(r"[,\s]+", value or "") if t]
+        if not tokens or [t.lower() for t in tokens] == ["none"]:
+            return None
+        for t in tokens:
+            v = compose.schema_fixed(t)
+            key = versions.parse(v) if v else None
+            if key is None:
+                return None
+            found.setdefault(key, v)
+    return [found[k] for k in sorted(found)]
+
+
+def _hull(ranges) -> str | None:
+    """431b: the one range that covers every range of ``ranges`` (schema comparators, as
+    ``compose.schema_affected`` gives them): the lowest lower bound and the highest upper
+    bound, the inclusive one where two meet at a version; a side is open when any range
+    leaves it open, and both open is "*". None when a range is not one this can read."""
+    lows, highs = [], []
+    for r in ranges:
+        if r is None or r == "*":
+            return None if r is None else "*"
+        lo = hi = None
+        for comparator in r.split(","):
+            m = versions._COMPARATOR.fullmatch(comparator)
+            key = versions.parse(m.group(2)) if m else None
+            if key is None:
+                return None
+            op, v = m.group(1), m.group(2)
+            if op in (">", ">=", "="):
+                lo = (key, op != ">", v)
+            if op in ("<", "<=", "="):
+                hi = (key, op != "<", v)
+        lows.append(lo)
+        highs.append(hi)
+    out = []
+    if None not in lows:
+        k, inc, v = min(lows, key=lambda b: (b[0], not b[1]))
+        out.append((">=" if inc else ">") + v)
+    if None not in highs:
+        k, inc, v = max(highs, key=lambda b: (b[0], b[1]))
+        out.append(("<=" if inc else "<") + v)
+    return ",".join(out) or "*"
+
+
 def _stated_patch(patched) -> str | None:
     """A block's "Patched versions" text, or None where it states none (empty, "None")."""
     return patched if patched and patched.strip().lower() != "none" else None
@@ -652,6 +703,10 @@ class Evidence:
     packages: tuple = ()  # its blocks that are this product: (ecosystem or "", name, affected, patched) as stated
     other_package: bool = False  # the vendor's page for this id names only packages that are not this product
     text: str | None = None  # c6ak: the confirming page's description, for wording only
+    # 431b: the product's ranges carry different fixes, so no one version is the fix of every
+    # affected version: a post states ``affected`` (then the range covering them all) and no
+    # fixed version. ``fixed`` stays the highest, which the level and the fix groups read.
+    per_range: bool = False
 
     @property
     def ok(self) -> bool:
@@ -747,10 +802,15 @@ def evidence(c: Candidate, scope, page, entries=None, lapsed: bool = False) -> E
             affected = compose.schema_affected(mine[0].affected) if len(mine) == 1 else None
             if affected in (None, "*") and any(b.affected for b in mine):
                 affected = UNEXPRESSED  # dmmf: a range is stated, never "all": the post says "see the source"
+            fixes = _fixes(b.patched for b in mine)
+            hull = _hull([compose.schema_affected(b.affected) for b in mine]) if fixes and len(fixes) > 1 else None
+            if hull is not None:  # 431b: a fix per range: the covering range, and no one fixed version
+                affected = hull
             rank, found = 2, dict(url=u, ids=own, fixed=_highest(b.patched for b in mine),
                                   affected=affected, title=p.title, text=p.description,
                                   severity=p.severity, ghsa=p.ghsa,
                                   repository="/".join(urlsplit(u).path.split("/")[1:3]).lower(),
+                                  per_range=hull is not None,
                                   packages=tuple((b.ecosystem if b.ecosystem in _REGISTRIES else "", b.name,
                                                   b.affected, _stated_patch(b.patched)) for b in mine))
         elif rank == 0 and _says(text, base, scope):
@@ -763,7 +823,8 @@ def evidence(c: Candidate, scope, page, entries=None, lapsed: bool = False) -> E
                     unparsed=unparsed and not found, budget=budget and not found,
                     failed=retry and not found and not kev,
                     structured=rank == 2, other_package=other and not found, ghsa=found.get("ghsa"),
-                    repository=found.get("repository"), packages=found.get("packages", ()))
+                    repository=found.get("repository"), packages=found.get("packages", ()),
+                    per_range=found.get("per_range", False))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

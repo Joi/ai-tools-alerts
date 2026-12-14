@@ -1925,8 +1925,9 @@ TWO_RANGES = [(INSPECTOR_PKG, "npm", ">= 2.0.0, <= 2.16.0", "2.17.0"), (INSPECTO
 
 
 def test_a_several_range_read_replaces_a_held_range_and_fix_together(env):  # 6wy8
-    """A read of several ranges gives the highest fix and no range. The held notice takes
-    both from that read: the earlier read's one range is not kept beside the new fix."""
+    """A read of several ranges, each with its own fix, gives the range covering them and no
+    fixed version (431b). The held notice takes both from that read: the earlier read's one
+    range is not kept beside a new fix."""
     inspector_notice(env, affected=">= 2.0.0, <= 2.16.0", patched=None)
     assert "held=1" in env.run()[1]
     (h,) = env.state()["held"]
@@ -1937,8 +1938,8 @@ def test_a_several_range_read_replaces_a_held_range_and_fix_together(env):  # 6w
     assert "roots=0" in summary
     (h,) = env.state()["held"]
     p = h["adv"]["products"][0]
-    assert (p["fixed"], p["affected"]) == ("2.17.0", None) and h["adv"]["posted_at"] == stamp
-    assert h["adv"]["actions"] == [{"verb": "upgrade", "target": INSPECTOR_PKG, "value": "2.17.0"}]
+    assert (p["fixed"], p["affected"]) == (None, "<=2.16.0") and h["adv"]["posted_at"] == stamp
+    assert h["adv"]["actions"] == []  # no one version fixes 1.x and 2.x: the source names each
     assert versions.check("1.0.5", p["affected"], p["fixed"]) is True  # a member on 1.0.x is matched
 
 
@@ -1966,7 +1967,7 @@ def test_a_box_that_states_no_range_and_no_patch_clears_both(env):  # 6wy8: a re
     (dict(affected="< 1.0.5", patched="1.0.5"), ("1.0.5", "<1.0.5")),  # its fix rose: the group's widens to it
     (dict(affected="< 1.0.3", patched="1.0.4"), ("1.0.4", "<1.0.3")),  # the same range: kept
     (dict(affected="< 1.0.5", patched=None), (None, None)),  # no fix for it now: no version is safe for all
-    (dict(blocks=TWO_RANGES), ("2.17.0", None)),  # several ranges: none stated
+    (dict(blocks=TWO_RANGES), ("2.17.0", "<2.17.0")),  # 431b: a fix per range widens the group to before its highest
 ])
 def test_one_members_read_only_widens_a_held_group(env, page, want):  # 6wy8, faxq
     """A held fix group's fix and range cover every member. A read of one member is not a
@@ -3869,3 +3870,68 @@ def test_a_scoped_id_with_no_source_is_read_at_its_bare_ids_page():
     pages = main.Run._pages_for({"sources": [{"url": GHSA, "published_at": None}]}, GHSA_Z + ":claude-code", set(),
                                 {"ghsa-abcd-efgh-ijkl"})
     assert [s["url"] for s in pages] == [ZURL, GHSA]
+
+
+# ---------------------------------------------------------------- 431b: a fix per range
+ROW1, ROW2 = (">= 2026.9.2, < 2026.10.33", "2026.10.33"), (">= 2026.11.1, < 2026.11.4", "2026.11.4")
+
+
+def openclaw_read(env, rows):
+    """GHSA-pw3x-g8v8-fvj2's shape on a Claude Code advisory: the page states ``rows``, and
+    a fresh collector record names the finding, so each run admits and reads it again."""
+    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", blocks=[
+        ("@anthropic-ai/claude-code", "npm", a, f) for a, f in rows]))
+    env.collector([bare_high(fixed=None)])
+
+
+def block_of(text):
+    return json.loads(schema._last_block(text))
+
+
+def openclaw_thread(env):
+    """The live thread as it stood on 2026-12-14: posted with the first range and no fix,
+    then the 12-04 reply of v0.8.0 with that range beside the second range's fix."""
+    openclaw_read(env, [(ROW1[0], None)])
+    _, summary, relay = env.run()
+    assert "roots=1" in summary and "HIGH" in relay.calls[0][2]
+    root = relay.calls[0][2]
+    env.pages.put(GHSA, advisory_page("GHSA-abcd-efgh-ijkl", affected=ROW1[0], patched="2026.11.4"))
+    env.collector([bare_high(fixed=None)])
+    _, summary, relay = env.run(now=T0 + 3600)
+    assert "replies=1" in summary
+    wrong = relay.calls[0][2]
+    assert block_of(wrong)["products"][0]["affected"] == ">=2026.9.2,<2026.10.33"
+    assert block_of(wrong)["products"][0]["fixed"] == "2026.11.4"  # the bug's state, reproduced
+    return root, wrong
+
+
+def test_the_standing_thread_is_corrected_by_one_reply_the_member_can_confirm(env):  # 431b
+    root, wrong = openclaw_thread(env)
+    openclaw_read(env, [ROW1, ROW2])
+    _, summary, relay = env.run(now=T0 + 7200)
+    assert "replies=1" in summary and "withheld=0" in summary
+    fix = relay.calls[0][2]
+    b = block_of(fix)
+    assert b["products"] == [{"name": "Claude Code", "ecosystem": "claude-code", "affected": ">=2026.9.2,<2026.11.4",
+                              "fixed": None}]
+    assert b["actions"] == []  # what _publishable needs; a member keeps the earlier upgrade
+    assert "Do: upgrade Claude Code to the fixed release the source names." in fix
+    assert "No action listed now" not in fix
+    ja = relay.ja[0][2]
+    assert "出典に記載された修正版に更新してください" in ja and "修正版が出るまで" not in ja
+    (e,), _ = env.ledger()
+    assert e["level"] == "high"
+    openclaw_read(env, [ROW1, ROW2])  # the same read again: nothing to say
+    _, summary, relay = env.run(now=T0 + 10800)
+    assert "replies=0" in summary and "withheld=0" in summary and [c for c in relay.calls if c[1]] == []
+
+
+
+def test_several_ranges_with_one_fix_take_the_reads_range_with_its_fix(env):  # 431b: one read
+    openclaw_read(env, [("< 2.0", None)])
+    env.run()
+    openclaw_read(env, [("< 2.0", "4.0"), (">= 3.0, < 4.0", "4.0")])
+    _, summary, relay = env.run(now=T0 + 3600)
+    p = block_of(relay.calls[0][2])["products"][0]
+    assert "replies=1" in summary and (p["affected"], p["fixed"]) == (None, "4.0")  # not "<2.0" beside 4.0
+    assert versions.check("3.5", p["affected"], p["fixed"]) is True
