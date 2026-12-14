@@ -583,14 +583,15 @@ def test_a_malformed_split_is_refused(tmp_path):
         with Ledger(p):
             pass
 def test_a_thread_ends_once_and_a_recorded_raise_makes_it_an_ordinary_thread_again(tmp_path):
-    """65xv: ``end`` keeps the level a thread ended at, once, and only for a thread with a
-    standing claim; a lowering recorded later keeps the key, a raise removes it."""
+    """65xv: ``end`` keeps the level a thread ended at, once; a lowering recorded later
+    keeps the key, a raise removes it. aqcf: a thread with no standing claim ends too, and
+    a ledger that holds it loads."""
     import json
     p = tmp_path / "l.json"
     with Ledger(p) as led:
         led.record_root(adv_for(cand(), "high"), "e1", {"feed": "e1"}, scope="Claude Code", exploited=False, now=T0)
-        with pytest.raises(LedgerError):
-            led.end("e1", "high")  # no standing claim: nothing renews it, nothing ends it
+        led.record_root(adv_for(cand(id="CVE-2026-0002"), "high"), "e2", {"feed": "e2"}, scope="Claude Code", exploited=False, now=T0)
+        assert led.end("e2", "high").ended == "high" and "claim" not in json.loads(p.read_text())["entries"][1]
         led.set_claim("e1", "one", ["CVE-2026-0001"])
         with pytest.raises(LedgerError):
             led.end("e1", "none")

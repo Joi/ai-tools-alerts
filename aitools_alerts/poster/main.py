@@ -79,7 +79,9 @@ is sent by the next run.
 
 A thread is renewed for ``RENEW_DAYS`` after its level last changed (ai-tools-alerts#65xv).
 Then it has ended: no renewal is sent, each level is stepped down a day before its life
-on readers runs out, the reply saying why, and at notice it leaves them. Only a level
+on readers runs out, the reply saying why, and at notice it leaves them. A thread whose
+root carries no claim is never renewed and never leaves readers; it ends at the same age
+(ai-tools-alerts#aqcf) and is lowered once, to notice, the reply saying why. Only a level
 above the one it ended at raises it again, and then it is renewed like any thread.
 
 The recompute ends by posting the copy a thread's level lacks (``Run.copies``,
@@ -2474,6 +2476,9 @@ class Run:
                 self.unrenewed |= {e.root_event_id, *e.channel_ids.values()}
         for e in self.led.entries():
             old = self._parsed(e.claim)
+            if old is None and e.claim is None:
+                self._age(e, steps)
+                continue
             if old is None or compose.is_synthetic(e.advisory.get("id")) or self.now < old["checked_at"]:
                 continue
             if e.gone:
@@ -2529,8 +2534,30 @@ class Run:
             if not ok:
                 lapsing(life, e, anyway=forced)
         for best, e, old in steps:
-            if not self._step_down(e, old):
+            if not self._step_down(e, old) and old is not None:
                 lapsing(best, e)
+
+    def _age(self, e, steps) -> None:
+        """aqcf: a thread whose root carries no claim, which readers never decay. It is
+        never renewed and never stepped for want of confirmation (that counts from a
+        confirmation it never had). It ends ``RENEW_DAYS`` after its last level change,
+        as an enrolled one does, and is then lowered once, to notice. One step and not
+        one a level: a reader shows a thread at its widest level while a lowering waits
+        for its check or its 72 hours, so a second step would put back the level the
+        first had taken away, and with no decay there is no life for each level to run
+        down. A step not sent keeps no root out of the checkpoint: listed, such a thread
+        loses nothing, and the step's reply must be listed for readers to apply it."""
+        if compose.is_synthetic(e.advisory.get("id")) or e.gone:
+            return
+        t = max([e.posted_at, *(e.changed or ())])
+        if self.now < t or self.busy(e.aliases, e.scope):
+            return
+        if e.ended is None:
+            if self.now - t < RENEW_DAYS * 86400:
+                return
+            e = self.led.end(e.root_event_id, e.level)
+        if RANK[e.level] > 0 and e.root_event_id not in self.again:
+            steps.append((None, e, None))
 
     def level_changes(self) -> list:
         """``(root, t, u)`` for each channel root of a thread with a standing claim whose
@@ -2556,7 +2583,8 @@ class Run:
 
     def _step_down(self, e, old) -> bool:
         days = (self.now - (e.posted_at if e.ended is not None else old["confirmed_at"])) // 86400
-        lower = next(lv for lv, r in RANK.items() if r == RANK[e.level] - 1)
+        # aqcf: a thread with no claim (``old`` None) is lowered to notice in one step (``_age``)
+        lower = "notice" if old is None else next(lv for lv, r in RANK.items() if r == RANK[e.level] - 1)
         reason = compose.AGED if e.ended is not None else compose.UNCONFIRMED  # 65xv: it has ended
         try:
             items = self._level_items(e, lower, self._checked(e), reason.format(days=days))

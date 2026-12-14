@@ -151,15 +151,27 @@ def test_a_reading_too_large_for_a_tag_still_confirms(env, monkeypatch):
     assert json.loads(entries(env)[0]["claim"])["confirmed_at"] == T0 + 56 * DAY
 
 
-def test_a_thread_whose_root_carries_no_claim_is_never_renewed_or_stepped(env, monkeypatch):
+def test_a_thread_whose_root_carries_no_claim_is_never_renewed_or_stepped_unconfirmed(env, monkeypatch):
+    """No renewal (readers would not count it: its root has no claim) and no step for want
+    of confirmation, which counts from a confirmation it never had. It ends by age
+    (aqcf): at 90 days, lowered once, straight to notice: a reader shows the widest level
+    while a lowering waits, so a second step would bring critical back for its wait."""
     monkeypatch.setattr(main, "ROOT_CLAIMS", False)  # as every thread posted before this change
     kev_fixed(env)
     day(env, 0)
     monkeypatch.setattr(main, "ROOT_CLAIMS", True)
-    for d in list(range(1, 20)) + [44, 45, 100]:
+    for d in list(range(1, 20)) + [44, 45, 89]:
         relay = day(env, d, kev=BLOCKED)
         assert relay.calls == [] and "renewed" not in relay.summary
-    assert "claim" not in entries(env)[0] and entries(env)[0]["level"] == "critical"
+    assert "claim" not in entries(env)[0] and entries(env)[0]["level"] == "critical" and "ended" not in entries(env)[0]
+    relay = day(env, 90, kev=BLOCKED)
+    assert [(c[0], c[2].split("\n")[0]) for c in steps(relay)] == [
+        (ch, "Level is now notice. This alert is 90 days old and is no longer renewed.") for ch in ("critical", "feed")]
+    assert all(c.claim is None for c in relay.calls) and not renewals(relay)
+    for d in range(91, 140):
+        assert day(env, d, kev=BLOCKED).calls == []
+    (e,) = entries(env)
+    assert (e["level"], e["ended"], "claim" in e) == ("notice", "critical", False)
 
 
 def test_a_renewal_the_relay_did_not_take_is_sent_by_the_next_run(env):
@@ -520,11 +532,73 @@ def test_a_thread_with_work_in_flight_ends_on_a_later_run(env):
     assert "ended" not in entries(env)[0]
 
 
-def test_a_thread_whose_root_carries_no_claim_never_ends(env, monkeypatch):
+def test_a_thread_whose_root_carries_no_claim_ends_at_90_days_and_steps_down(env, monkeypatch):
+    """Acceptance (aqcf, point b): a thread with no claim ends as an enrolled one does,
+    90 days after its last level change, with no person acting. Its source states high
+    throughout, which raises nothing above the level it ended at. The step is a
+    level-only reply with no claim: no reading states notice."""
     monkeypatch.setattr(main, "ROOT_CLAIMS", False)
     post(env)
-    renewed, stepped, _ = run_down(env, 130)
-    assert not renewed and not stepped and "ended" not in entries(env)[0] and entries(env)[0]["level"] == "high"
+    renewed, stepped, other = run_down(env, 89)
+    assert not renewed and not stepped and not other
+    day(env, 89, hours=23)
+    assert "ended" not in entries(env)[0] and "claim" not in entries(env)[0]
+    renewed, stepped, other = run_down(env, 130, first=90)
+    assert not renewed and not other and sorted(stepped) == [90]
+    (reply,) = stepped[90]
+    assert reply[0] == "feed" and reply.claim is None and reply[2].startswith(
+        "Level is now notice. This alert is 90 days old and is no longer renewed.\n")
+    assert json.loads(schema._last_block(reply[2])) == {"level": "notice"}
+    (e,) = entries(env)
+    assert (e["level"], e["ended"], e["lowered"], "claim" in e) == ("notice", "high", True, False)
+    assert env.state()["outbox"] == [] and env.ledger()[1] == []
+
+
+def test_a_level_change_restarts_the_90_days_of_a_thread_with_no_claim(env, monkeypatch):
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    post(env)
+    path = env.config.ledger
+    data = json.loads(path.read_text())
+    data["entries"][0]["changed"] = [T0 + 50 * DAY]  # its level last changed on day 50
+    path.write_text(json.dumps(data))
+    renewed, stepped, other = run_down(env, 139)
+    assert not renewed and not stepped and not other and "ended" not in entries(env)[0]
+    renewed, stepped, other = run_down(env, 145, first=140)
+    assert sorted(stepped) == [140] and entries(env)[0]["ended"] == "high"
+
+
+def test_a_step_of_a_thread_with_no_claim_that_could_not_be_sent_keeps_it_in_the_checkpoint(signing, monkeypatch):
+    """Readers never decay such a thread, so being listed costs it nothing; unlisted, the
+    step it is owed could never be applied on a reader (72 hours of checkpoints)."""
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    env = signing
+    env.api.put(G, ghsa_json(G))
+    env.collector([finding(fid=G, severity="moderate")])
+    day(env, 0, relay=PutRelay())
+    for d in range(1, 90):
+        day(env, d, relay=PutRelay())
+    seen = []
+    real = signer.run_checkpoint
+    monkeypatch.setattr(signer, "run_checkpoint", lambda *a, **k: (seen.append(set(k["suppress"])), real(*a, **k))[1])
+    relay = day(env, 90, relay=PutRelay("fail"))
+    assert steps(relay) and seen[-1] == set()
+    relay = day(env, 90, hours=1, relay=PutRelay())
+    assert [c[0] for c in steps(relay)] == ["feed"] and seen[-1] == set()
+    assert entries(env)[0]["level"] == "notice"
+
+
+def test_a_thread_with_no_claim_and_work_in_flight_ends_on_a_later_run(env, monkeypatch):
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    post(env)
+    run_down(env, 89)
+    st = env.state()
+    (e,) = entries(env)
+    st["outbox"].append({"kind": "reply", "key": f"{G}#fix:feed", "scope": e["scope"], "ids": [G], "channel": "feed",
+                         "text": "x", "root": e["root_event_id"], "sent": None, "adv": e["advisory"], "exploited": False,
+                         "date": None})
+    env.config.state.write_text(json.dumps(st))
+    day(env, 90, relay=FakeRelay("fail"))  # the journaled reply fails: the thread stays busy
+    assert "ended" not in entries(env)[0]
 
 
 def test_a_candidate_does_not_pass_over_an_ended_threads_unsent_step(env):

@@ -205,7 +205,7 @@ def _entry_ok(e) -> bool:
                                         and all(type(t) is int for t in e["changed"])))
             and ("claim" not in e or (isinstance(e["claim"], str) and bool(e["claim"])))
             and ("root_ids" not in e or (_strs(e["root_ids"]) and bool(e["root_ids"]) and "claim" in e))
-            and ("ended" not in e or (isinstance(e["ended"], str) and e["ended"] in schema.LEVELS and "claim" in e))
+            and ("ended" not in e or (isinstance(e["ended"], str) and e["ended"] in schema.LEVELS))
             and ("withdrawn" not in e or (_strs(e["withdrawn"]) and bool(e["withdrawn"])
                                           and e["withdrawn"] == sorted(set(e["withdrawn"]))
                                           and set(e["withdrawn"]) <= set(e["channel_ids"])))
@@ -427,10 +427,11 @@ class Ledger:
     def end(self, root_event_id: str, level: str) -> Entry:
         """The poster stops renewing this thread (65xv): keep ``level``, the level it
         holds now, as the level it ended at. Written once; a thread that has ended
-        keeps the first."""
+        keeps the first. A thread whose root carries no claim, never renewed, ends by
+        age too (ai-tools-alerts#aqcf)."""
         e = self._entry(root_event_id)
-        if level not in schema.LEVELS or "claim" not in e:
-            raise LedgerError("only a thread with a standing claim ends, at a level")
+        if level not in schema.LEVELS:
+            raise LedgerError("a thread ends at a level")
         if "ended" not in e:
             e["ended"] = level
             self._save()
