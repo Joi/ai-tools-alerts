@@ -529,6 +529,9 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
         # no completeness, and it ends a wait for a lower one.
         dwell.pop(root, None)
         return None
+    if once_lowered(entry):
+        dwell.pop(root, None)  # aqcf: a second lowering would show the widest level on readers
+        return None
     if not known or (kev and gone - seen):
         # Unknown, or gone from the catalog without this state ever having seen it there
         # (absence proves nothing yet): nothing moves. A wait already running keeps its
@@ -546,6 +549,18 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if rec["held"] >= DWELL and (not kev or version_of(version) > version_of(rec["version"])):
         return "due", level  # a later catalog than the one the wait began with still says so
     return None
+
+
+def once_lowered(entry) -> bool:
+    """Whether a lowering of the thread now would be a second one that no member's check
+    can settle: its root carries no claim (so ``verify.claimed`` is false and the lowering
+    waits for its 72 hours, or for good where the check reads more) and a lowering of it
+    is already published (``Entry.lowered``). A reader shows a thread at its widest level
+    while a lowering waits, and a newer lowering replaces the one it had applied
+    (``pull.standing``), so the second would bring the first's higher level back for
+    its wait. Such a thread stays where its first lowering left it (ai-tools-alerts#aqcf:
+    the OpenSSH thread, critical lowered to high; ai-tools-alerts#1qdg)."""
+    return entry.claim is None and entry.lowered is True
 
 
 def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:

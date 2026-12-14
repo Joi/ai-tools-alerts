@@ -602,6 +602,8 @@ def test_a_thread_ends_once_and_a_recorded_raise_makes_it_an_ordinary_thread_aga
         led.record_reply("e1", adv_for(cand(), "critical"), {"feed": "r2"}, now=T0 + 2 * DAY)
         assert led.thread("e1").ended is None
         led.end("e1", "critical")
+    with Ledger(p) as led:  # aqcf: a ledger holding an ended thread with no claim loads
+        assert led.thread("e2").ended == "high" and led.thread("e2").claim is None
     data = json.loads(p.read_text())
     assert data["entries"][0]["ended"] == "critical"
     data["entries"][0]["ended"] = "none"

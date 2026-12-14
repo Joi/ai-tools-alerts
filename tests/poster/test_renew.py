@@ -622,7 +622,7 @@ def test_a_thread_with_no_claim_already_at_notice_ends_and_is_sent_nothing(env, 
         day(env, 0, hours=h)
     assert entries(env)[0]["level"] == "notice"
     renewed, stepped, other = run_down(env, 120, first=2)
-    assert not renewed and not stepped and not other and entries(env)[0]["ended"] == "notice"
+    assert not renewed and not stepped and not other and "ended" not in entries(env)[0]  # nothing to lower: not ended
 
 
 def test_a_thread_with_no_claim_and_work_in_flight_ends_on_a_later_run(env, monkeypatch):
@@ -637,6 +637,32 @@ def test_a_thread_with_no_claim_and_work_in_flight_ends_on_a_later_run(env, monk
     env.config.state.write_text(json.dumps(st))
     day(env, 90, relay=FakeRelay("fail"))  # the journaled reply fails: the thread stays busy
     assert "ended" not in entries(env)[0]
+    relay = day(env, 90, hours=1)  # the reply goes; the thread is free again
+    assert entries(env)[0]["ended"] == "high" and env.state()["outbox"] == []
+    assert len(steps(relay)) == 1 and entries(env)[0]["level"] == "notice"
+    assert not steps(day(env, 91))
+
+
+def test_a_thread_with_no_claim_lowered_once_ends_and_is_not_stepped(env, monkeypatch):
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    post(env)
+    data = json.loads(env.config.ledger.read_text())
+    data["entries"][0]["lowered"] = True
+    env.config.ledger.write_text(json.dumps(data))
+    renewed, stepped, other = run_down(env, 120)
+    assert not renewed and not stepped and "ended" not in entries(env)[0] and entries(env)[0]["level"] == "high"
+
+
+def test_a_withdrawn_thread_with_no_claim_is_not_ended_or_stepped(env, monkeypatch):
+    """A step names a level, which would end the withdrawal on every reader (kk2q)."""
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    post(env)
+    data = json.loads(env.config.ledger.read_text())
+    data["entries"][0]["withdrawn"] = ["feed"]
+    env.config.ledger.write_text(json.dumps(data))
+    env.api.put(G, ghsa_json(G, withdrawn_at="2026-11-06T00:00:00Z"))
+    renewed, stepped, _ = run_down(env, 100, first=85)
+    assert not renewed and not stepped and "ended" not in entries(env)[0]
 
 
 def test_a_candidate_does_not_pass_over_an_ended_threads_unsent_step(env):

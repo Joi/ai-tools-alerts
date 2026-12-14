@@ -120,6 +120,10 @@ it cannot itself remove the key it refuses.
    `<ledger>.lock`, as `Ledger` takes it), write `<ledger>.aqcf-ended.json`
    (`{root_event_id: ended}` for every entry with `ended` and no `claim`), then remove
    those keys and write the ledger atomically. Before 2027-02-05 the set is empty.
+   In the same write, for every entry in the state `withdrawn` whose recorded `floor`
+   is above `Ruleset.ceiling` of its product, save the floor in the same file and set it
+   to the ceiling: v0.8.1 reads the floor uncapped, and its `leaving` would raise such a
+   thread back to the old floor while its advisory is still withdrawn.
 3. Reinstall the v0.8.1 executable from the tool backup made at install. Never restore
    the state directory from a backup (spec).
 4. Check that v0.8.1 loads the ledger (`aitools-alerts-poster pending`), restart the

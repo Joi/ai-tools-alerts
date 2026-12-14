@@ -1084,7 +1084,8 @@ class Run:
         it was checked no earlier than the one the ledger holds. ``enrol``: the item is the
         thread's first root, whose claim is what makes readers compute the thread's life.
         A reply's or a later copy's claim is kept only for a thread that has one already,
-        so a thread whose first root carries none is never renewed or stepped down."""
+        so a thread whose first root carries none is never renewed or stepped down for want
+        of confirmation (it ends by age, ``_age``)."""
         new = self._parsed(it.get("claim"))
         e = self.led.thread(root)
         if new is None or e is None or (e.claim is None and not enrol):
@@ -1548,7 +1549,7 @@ class Run:
         rs = ruleset.load()
         floor = rules._prose_level(replace(c, exploited=False, fixed=known_fix), scope,
                                    any(self.confirmed.get(s.url, set()) & rules.advisory_ids(c) for s in c.sources), rs)[0]
-        if entry is not None:
+        if entry is not None:  # aqcf: the record, uncapped; recompute.floor caps it where it is read
             self.led.learn_floor(entry.root_event_id, rs.highest(floor, recompute.floor(entry, rs)))
         if entry is None and not rules.starts(scope, level):  # wa6n: out of the community service
             self.n["out"] += 1
@@ -2476,7 +2477,7 @@ class Run:
                 self.unrenewed |= {e.root_event_id, *e.channel_ids.values()}
         for e in self.led.entries():
             old = self._parsed(e.claim)
-            if old is None and e.claim is None:
+            if old is None and e.claim is None:  # (a claim text that does not parse is never stored)
                 self._age(e, steps)
                 continue
             if old is None or compose.is_synthetic(e.advisory.get("id")) or self.now < old["checked_at"]:
@@ -2545,10 +2546,14 @@ class Run:
         one a level: a reader shows a thread at its widest level while a lowering waits
         for its check or its 72 hours, so a second step would put back the level the
         first had taken away, and with no decay there is no life for each level to run
-        down. A step not sent keeps no root out of the checkpoint: listed, such a thread
-        loses nothing, and the step's reply must be listed for readers to apply it."""
-        if compose.is_synthetic(e.advisory.get("id")) or e.gone:
-            return
+        down. A thread at notice, or lowered once already (``recompute.once_lowered``),
+        has nothing to lower and is not ended: it stays as it is. A step not sent keeps no root out of the
+        checkpoint: listed, such a thread loses nothing, and the step's reply must be
+        listed for readers to apply it."""
+        if compose.is_synthetic(e.advisory.get("id")) or e.gone or RANK[e.level] == 0 \
+                or recompute.once_lowered(e) or e.root_event_id in self.again:
+            return  # a thread with nothing to lower is not ended either: ended, it would
+            # join no new advisory by fix (``_fix_thread``) and release no member (``lead``)
         t = max([e.posted_at, *(e.changed or ())])
         if self.now < t or self.busy(e.aliases, e.scope):
             return
@@ -2556,8 +2561,7 @@ class Run:
             if self.now - t < RENEW_DAYS * 86400:
                 return
             e = self.led.end(e.root_event_id, e.level)
-        if RANK[e.level] > 0 and e.root_event_id not in self.again:
-            steps.append((None, e, None))
+        steps.append((None, e, None))
 
     def level_changes(self) -> list:
         """``(root, t, u)`` for each channel root of a thread with a standing claim whose

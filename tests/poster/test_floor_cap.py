@@ -5,6 +5,7 @@ reading could reach any more; the recompute never went below it. Unit tests of
 ``Ruleset.ceiling`` and ``recompute.floor``, then ``main.run`` one run an hour with the
 fake relay, KEV fetch and advisory API, as test_former_names does."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -95,9 +96,12 @@ def test_an_advisory_that_names_no_product_of_the_thread_moves_nothing(env):
     env.api.put(G, ghsa_json(G, **V2))
     assert sent(env, 1, 48) == [] and state(env)["dwell"] == {} and env.api.calls
     assert entries(env)[0]["level"] == "high"
-    scope, (e,) = rules.scope_named(TS, former=True), Ledger(env.config.ledger).__enter__().entries()
-    read = main.sources.Reader(env.api).read
-    assert recompute.support(e, scope, None, RS, read)[1] is False  # read, counted, and unknown: it names none
+    with Ledger(env.config.ledger) as led:
+        (e,) = led.entries()
+    counted = []
+    found, known = recompute.support(e, rules.scope_named(TS, former=True), None, RS,
+                                     main.sources.Reader(env.api).read, counted)[:2]
+    assert (found, known) == (ruleset.NONE, False) and [s for s, _ in counted] == ["ghsa"]  # read, counted, names none
 
 
 @pytest.mark.parametrize("floor", [None, "high"])
@@ -107,6 +111,11 @@ def test_a_git_thread_keeps_a_floor_of_high(env, floor):
     env.api.put(G, ghsa_json(G, packages=[], repo="git/git", cwes=()))
     assert sent(env, 1, 30) == [] and entries(env)[0]["level"] == "high"
     assert state(env)["dwell"] == {} and env.api.calls  # read, and no wait for less than high
+    with Ledger(env.config.ledger) as led:
+        (e,) = led.entries()
+    counted = []
+    found, known = recompute.support(e, rules.scope_named(GIT), None, RS, main.sources.Reader(env.api).read, counted)[:2]
+    assert (found, known, len(counted)) == (ruleset.NONE, True, 1)  # a whole read gives nothing: the floor holds it
 
 
 def test_a_withdrawn_advisory_takes_a_catalog_thread_with_a_recorded_high_floor_out_and_back(env):
@@ -131,3 +140,18 @@ def test_a_withdrawn_catalog_thread_with_a_recorded_high_floor_is_raised_only_to
     ts = rules.scope_named(TS, former=True)
     assert e.gone and recompute.raised(e, ts, None, RS, lambda i: None) is None
     assert recompute.raised(e, rules.scope_named("Claude Code"), None, RS, lambda i: None) == "high"
+
+
+def test_a_thread_with_no_claim_lowered_once_is_not_lowered_again(env):
+    """A reader shows a thread at its widest level while a lowering waits, and a newer
+    lowering replaces the one it applied: OpenSSH, critical lowered to high, would show
+    critical again while a lowering to notice waited. So it stays at high."""
+    sdk_thread(env)
+    data = json.loads(env.config.ledger.read_text())
+    data["entries"][0]["lowered"] = True
+    env.config.ledger.write_text(json.dumps(data))
+    env.api.put(G, ghsa_json(G, **SDK))
+    assert sent(env, 1, 40) == [] and state(env)["dwell"] == {} and entries(env)[0]["level"] == "high"
+    assert recompute.once_lowered(replace(entry_at(), claim=None, lowered=True))
+    assert not recompute.once_lowered(replace(entry_at(), claim="x", lowered=True))
+    assert not recompute.once_lowered(replace(entry_at(), claim=None, lowered=None))

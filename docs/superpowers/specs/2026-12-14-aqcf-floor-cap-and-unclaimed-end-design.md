@@ -132,6 +132,23 @@ can decay only when its root carries a renewal ... a reply must not be able to e
 alert"). The root of a posted thread cannot change, so a claim on a later reply enrols
 nothing; enrolling would mean posting the thread again, a new root and a duplicate alert.
 
+### The once-lowered rule (from the code review)
+
+A thread whose root carries no claim and whose ledger records a published lowering
+(`Entry.lowered`) is not lowered again, by `judge` or by `_age` (`recompute.once_lowered`).
+A reader shows a thread at its widest level while a lowering waits, and a newer
+lowering replaces the offer it had applied (`pull.standing`), so on such a thread a
+second lowering that no member's check can confirm (no claim, so `verify.claimed` is
+false) would bring the first lowering's higher level back for at least 72 hours, and for
+good where the member's check reads more. On today's ledger that is OpenSSH alone:
+critical lowered to high, which every reader would show at critical again while a
+lowering to notice waited. It stays at high; ending it needs a reader that keeps an
+applied lowering while a newer one waits, which 1qdg takes up. The thread still ends
+A raise is unaffected. Neither it nor a thread already at notice is ended (Stage 1 code
+review): `ended` takes a thread out of fix-joining (`_fix_thread`) and member release
+(`lead`), which fits a thread leaving readers and not one that stays on them for good,
+so `_age` ends only a thread it then lowers.
+
 ### c. CVE-2026-111770
 
 Its advisory GHSA-jm63-cq47-j5jp (reviewed; read 2026-12-14) names npm
@@ -177,12 +194,15 @@ nothing for git.
 
 ### Effect on the other threads of today's ledger
 
-- The cap is the class's, so it reaches every judged thread. OpenSSH (CVE-2026-123158)
-  and Chromium (CVE-2026-125350), components of `out` entries with no `channel_if`, both
-  marked exploited: ceiling notice, and KEV, which lists each, supports notice for an out
-  product. Each falls to notice under the same guards; KEV's lowering also waits for a
-  later catalog version than the one its wait began with. That is part of 1qdg's ten; the
-  test that pinned OpenSSH at high (ny5g) now expects notice. containerd (CVE-2026-95839,
+- The cap is the class's, so it reaches every judged thread. Chromium (CVE-2026-125350),
+  a component of an `out` entry with no `channel_if`, marked exploited: ceiling notice,
+  and KEV, which lists it, supports notice for an out product. It falls to notice under
+  the same guards; KEV's lowering also waits for a later catalog version than the one
+  its wait began with. OpenSSH (CVE-2026-123158) has the same ceiling but does not move:
+  it was lowered once already, critical to high (`lowered`, the only live thread with a
+  published lowering), and its root carries no claim, so the once-lowered rule below
+  holds it. Both are among 1qdg's ten. The ny5g replay test, whose OpenSSH entry is
+  fresh (never lowered), now expects notice where it pinned high. containerd (CVE-2026-95839,
   out) is not judged: a CVE alone, not marked exploited, has no source a lowering could
   rest on.
 - MCP Inspector (five, catalog with `channel_if`): ceiling high, unchanged. "MCP servers
@@ -202,15 +222,15 @@ roots today (the poster's catalog state, read 2026-12-14). So:
   lowers it or a later one (the catalog snapshot follows the recompute in the same run;
   catalog products start at notice). That is the catalog's ordinary
   response to a level change, sent by the scheduled run; up to `MAX_PER_RUN` a run.
-- OpenSSH and Chromium lowered to notice no longer start (an out notice starts
-  nothing), so they leave the catalog's snapshot and get no new root; their earlier
-  catalog roots, at their earlier level, stay on the catalog channel. Retiring those is
+- Chromium lowered to notice no longer starts (an out notice starts nothing), so it
+  leaves the catalog's snapshot and gets no new root; its earlier catalog root, at its
+  earlier level, stays on the catalog channel, as OpenSSH's does. Retiring those is
   1qdg's (its acceptance names the mirror page's list).
 
 ## Blast radius and rollback
 
 - Live effect of the release: over about a week, level-only lowerings to notice of the
-  six SDK threads, OpenSSH and Chromium, each in the thread's channels, and six catalog
+  six SDK threads and Chromium, each in the thread's channels, and six catalog
   roots at notice, all sent by the scheduled poster runs; the digest reports the trip.
   No root in the feed, no renewal.
 - Point b sends nothing before 2027-02-05.
@@ -270,6 +290,9 @@ two steps (one step to notice); the `max` expression; the checkpoint exception (
 `lapsing` for an unclaimed thread, tested with the signer); Chromium and containerd
 (named, Chromium falls, containerd not judged); the catalog roots (documented above);
 the withdrawal (documented, tested, wire.md amended).
+Code pass 1 (whole branch at 54fae0a): the reader's return to the widest level on a
+thread lowered before (OpenSSH) led to the once-lowered rule above; the other findings
+are disposed of in the kata comment.
 SUBSTANTIVE: point c's explanation narrowed to former names (fixed); the reader's
 refusals and old readers (fixed in b); the trip and its timing stated as observed, not
 promised (fixed); test coverage: a recorded-floor case and a no-enrolment assertion
