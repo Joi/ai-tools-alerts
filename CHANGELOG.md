@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.4 — 2026-12-14
+
+An advisory that states several affected ranges, each with its own fix, was published as one of its ranges with another range's fix, and a reader refused the narrowing (ai-tools-alerts#431b). Poster only. No wire format, schema, manifest, ruleset or scope file change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. The ledger gains nothing, so a rollback reinstalls the 0.8.3 executable over the live state (never an older copy of the state).
+
+What was wrong. For a product with several advisory blocks, the poster took the highest patched version and no range; a thread's next read then kept the thread's older single range beside that fix. GHSA-pw3x-g8v8-fvj2 (OpenClaw) states `>= 2026.9.2, < 2026.10.33` fixed in 2026.10.33 and `>= 2026.11.1, < 2026.11.4` fixed in 2026.11.4; its thread was narrowed to the first range with the fix 2026.11.4. CVE-2026-95839 (containerd) states three ranges with three fixes and was narrowed to the fix 2.4.2 alone. A reader's check needs each range's own first patched version, so with `verify = "all"` it refused both narrowings.
+
+What changed.
+
+- When a product's matching blocks name different fixes, a post states the range covering them all and no fixed version, with no upgrade action; its Do line reads `upgrade <product> to the fixed release the source names`. A reader's check confirms that statement, and every installed version in any of the ranges still matches. The covering range also takes in the versions between the ranges.
+- The poster still rates, floors and groups the thread by its highest fix. Such a post is not critical, because a critical carries a complete action. A fix group, a thread another advisory joined by its fix, and a thread already critical keep their one fix.
+- On a thread's own read, the fix the read states comes with the range the read states, never with the thread's older range.
+
+The next scheduled run that reads each of the two advisories sends one reply on its thread: OpenClaw `>=2026.9.2,<2026.11.4` and containerd `>=2.2.0,<2.4.2`, each with no fixed version. A reader then applies the narrowing.
+
 ## 0.8.3 — 2026-12-14
 
 Nine alerts posted from 2026-11-07 to 11-11 stood at high for good, though their sources give notice (ai-tools-alerts#aqcf). Poster only. No wire format, schema, manifest, ruleset or scope file change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. The ledger gains a state and a key an earlier poster refuses (below), so a rollback needs an edit of the ledger first.
