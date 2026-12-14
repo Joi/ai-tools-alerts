@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.3 — 2026-12-14
 
 Nine alerts posted from 2026-11-07 to 11-11 stood at high for good, though their sources give notice (ai-tools-alerts#aqcf). Poster only. No wire format, schema, manifest, ruleset or scope file change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. The ledger gains a state and a key an earlier poster refuses (below), so a rollback needs an edit of the ledger first.
 
