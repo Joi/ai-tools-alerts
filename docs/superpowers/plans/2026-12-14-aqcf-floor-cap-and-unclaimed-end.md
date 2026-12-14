@@ -102,17 +102,43 @@ Repo is not repoman-managed (no `.repoman-managed`) and has no CI workflow: the 
 `scripts/test-gate.sh` (public scan, then the full suite), run once on the committed
 head in a single-branch clone, as 55r9 did.
 
+## Release commit (on this branch, last, before the merge)
+
+Fetch origin and its tags, rebase on origin/main, read the newest tag and take the next
+free patch version (another session may have taken one today). Set it in
+`pyproject.toml` and `aitools_alerts/__init__.py`, rename the CHANGELOG's `Unreleased`
+heading to `<version> — <date>`, and run the gate again on that commit. The README's
+pinned tag and commit stay at v0.8.1 until the pin pull request.
+
 ## Rollback
 
-Revert the merge commit; reinstall the v0.8.1 executable over the live state (never
-an older copy of the state); remove `ended` from entries with no `claim` under the lock,
-keeping the values (spec, Blast radius and rollback).
+Order matters: v0.8.1's `Ledger` validates the ledger as soon as it takes the lock, so
+it cannot itself remove the key it refuses.
+
+1. Stop the poster's schedule (its LaunchAgent), so no run holds the lock.
+2. With the new release still installed, under the ledger lock (`fcntl.flock` on
+   `<ledger>.lock`, as `Ledger` takes it), write `<ledger>.aqcf-ended.json`
+   (`{root_event_id: ended}` for every entry with `ended` and no `claim`), then remove
+   those keys and write the ledger atomically. Before 2027-02-05 the set is empty.
+3. Reinstall the v0.8.1 executable from the tool backup made at install. Never restore
+   the state directory from a backup (spec).
+4. Check that v0.8.1 loads the ledger (`aitools-alerts-poster pending`), restart the
+   schedule, read the next run's summary line.
+5. Say in the rollback's comment which threads lost `ended` and may be raised again.
 
 ## Rollout (after merge)
 
-The 55r9 recipe: tag the next free version (read the newest tag after fetching),
-release, install on the poster with a backup of the state directory first, then read
-the next scheduled runs' summary lines; `notice:` comment naming the rollback first.
-Verify per thread (spec, Evidence after the rollout): the waits start
-(`recompute.json` `dwell`), the trip, and over the next week the lowerings and catalog
-roots, from the ledger, the send journal and the checkpoint.
+The 55r9 recipe: a signed tag on the release commit, its signature verified; on the
+poster, back up the tool environment, the state directory and the config; install from
+the verified tag's export; `aitools-alerts-poster pending` before and after; read the
+next scheduled runs. A `notice:` comment names the rollback first. Then the pin pull
+request (README, mirror page, VM page name the new tag and commit).
+Verify per thread (spec, Evidence after the rollout): the waits start (`<ledger>.recompute.json`:
+`dwell`, `recent`, `tripped`, captured while present), the trip, then each lowering from
+the ledger (level, `lowered`, the reply's event id per channel, which is the durable
+record of an acknowledged send: the journal item is removed on success) and the signed
+checkpoint that lists that reply. A catalog root is never in a checkpoint: read it from
+`<ledger>.catalog.json` (the key, a fingerprint matching the thread, and a non-null
+event id; a refusal is recorded with a null one). The trip can hold the lowerings for
+seven days and more: the close-out names each of the nine with what was observed and,
+apart, what is still predicted (the February age steps, any wait not yet ended).

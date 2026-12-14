@@ -587,6 +587,44 @@ def test_a_step_of_a_thread_with_no_claim_that_could_not_be_sent_keeps_it_in_the
     assert entries(env)[0]["level"] == "notice"
 
 
+def test_a_step_of_a_thread_with_no_claim_that_compose_refuses_costs_nothing_else(signing, monkeypatch):
+    """``_step_down`` returns False when compose refuses the reply. For a claimed thread
+    that keeps its roots out of the checkpoint; for one with no claim it keeps nothing out
+    and raises nothing, and the next run sends the step."""
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    env = signing
+    env.api.put(G, ghsa_json(G))
+    env.collector([finding(fid=G, severity="moderate")])
+    day(env, 0, relay=PutRelay())
+    for d in range(1, 90):
+        day(env, d, relay=PutRelay())
+    seen = []
+    real = signer.run_checkpoint
+    monkeypatch.setattr(signer, "run_checkpoint", lambda *a, **k: (seen.append(set(k["suppress"])), real(*a, **k))[1])
+    level_items = main.Run._level_items
+
+    def refuse(self, *a, **k):
+        raise ValueError("refused")
+    monkeypatch.setattr(main.Run, "_level_items", refuse)
+    relay = day(env, 90, relay=PutRelay())
+    assert relay.code == 0 and not steps(relay) and seen[-1] == set() and "withheld=1" in relay.summary
+    assert entries(env)[0]["ended"] == "high" and entries(env)[0]["level"] == "high"
+    monkeypatch.setattr(main.Run, "_level_items", level_items)
+    assert [c[0] for c in steps(day(env, 91, relay=PutRelay()))] == ["feed"] and entries(env)[0]["level"] == "notice"
+
+
+def test_a_thread_with_no_claim_already_at_notice_ends_and_is_sent_nothing(env, monkeypatch):
+    """Lowered to notice by its source on day 1, it ends 90 days later with nothing to send."""
+    monkeypatch.setattr(main, "ROOT_CLAIMS", False)
+    post(env)
+    env.api.put(G, ghsa_json(G, **WEAK))
+    for h in range(1, 26):
+        day(env, 0, hours=h)
+    assert entries(env)[0]["level"] == "notice"
+    renewed, stepped, other = run_down(env, 120, first=2)
+    assert not renewed and not stepped and not other and entries(env)[0]["ended"] == "notice"
+
+
 def test_a_thread_with_no_claim_and_work_in_flight_ends_on_a_later_run(env, monkeypatch):
     monkeypatch.setattr(main, "ROOT_CLAIMS", False)
     post(env)

@@ -82,6 +82,9 @@ def test_a_recorded_floor_of_high_holds_a_catalog_thread_no_longer(env):
     sdk_thread(env, name=PY, product="pip:mcp", repo="modelcontextprotocol/python-sdk", floor="high")
     env.api.put(G, ghsa_json(G, packages=[("pip", "mcp", "< 1.9", "1.9")], repo="modelcontextprotocol/python-sdk"))
     assert sent(env, 1, 25) == [(25, "notice")]
+    assert sent(env, 26, 50) == [] and entries(env)[0]["floor"] == "high"  # the record stands; only its use is capped
+    e = replace(entry_at(level="notice"), floor="high")
+    assert recompute.floor(e, RS, rules.scope_named("Claude Code")) == "high"  # a channel product: the old floor holds
 
 
 def test_an_advisory_that_names_no_product_of_the_thread_moves_nothing(env):
@@ -92,6 +95,9 @@ def test_an_advisory_that_names_no_product_of_the_thread_moves_nothing(env):
     env.api.put(G, ghsa_json(G, **V2))
     assert sent(env, 1, 48) == [] and state(env)["dwell"] == {} and env.api.calls
     assert entries(env)[0]["level"] == "high"
+    scope, (e,) = rules.scope_named(TS, former=True), Ledger(env.config.ledger).__enter__().entries()
+    read = main.sources.Reader(env.api).read
+    assert recompute.support(e, scope, None, RS, read)[1] is False  # read, counted, and unknown: it names none
 
 
 @pytest.mark.parametrize("floor", [None, "high"])
@@ -100,6 +106,7 @@ def test_a_git_thread_keeps_a_floor_of_high(env, floor):
     sdk_thread(env, name=GIT, product="git", repo="git/git", floor=floor)
     env.api.put(G, ghsa_json(G, packages=[], repo="git/git", cwes=()))
     assert sent(env, 1, 30) == [] and entries(env)[0]["level"] == "high"
+    assert state(env)["dwell"] == {} and env.api.calls  # read, and no wait for less than high
 
 
 def test_a_withdrawn_advisory_takes_a_catalog_thread_with_a_recorded_high_floor_out_and_back(env):
@@ -115,3 +122,12 @@ def test_a_withdrawn_advisory_takes_a_catalog_thread_with_a_recorded_high_floor_
     assert moved(env, 26, 26) == [(26, "notice")]
     (e,) = entries(env)
     assert "withdrawn" not in e and e["level"] == "notice" and "claim" not in e
+
+
+def test_a_withdrawn_catalog_thread_with_a_recorded_high_floor_is_raised_only_to_what_a_read_supports():
+    """``raised`` (a busy thread's check, ``Run._raise_clears``) caps the floor as ``judge``
+    does: an unknown read raises a withdrawn thread to nothing, its floor no longer to high."""
+    e = replace(entry_at(level="high"), floor="high", withdrawn=["feed"])
+    ts = rules.scope_named(TS, former=True)
+    assert e.gone and recompute.raised(e, ts, None, RS, lambda i: None) is None
+    assert recompute.raised(e, rules.scope_named("Claude Code"), None, RS, lambda i: None) == "high"

@@ -62,6 +62,8 @@ Two causes, from the code at v0.8.1:
   product it is notice, for one with `channel_if` the `channel_if_cap` (high), for a
   channel product critical. A former name listed by entries of two classes takes the
   higher cap, so the floor is never cut below what one of its products could carry.
+  (The scope file's check requires entries that share a former name to share a class
+  and `channel_if` today, so this is a guard against a later change of that rule.)
 - `recompute.floor(entry, rs, scope=None)`: the floor as today, then held to
   `rs.ceiling(scope.name)` when a scope is given and it has one. `judge` passes its
   scope, and `leaving` takes one (new parameter), passed by `raised` and `judge`.
@@ -151,8 +153,8 @@ nothing. (A thread under a current product name is different: a complete authori
 read that does not name the product is evidence, and lowers it to its floor.)
 
 What the poster does to it: no read moves it; it ends by age under point b on
-2027-02-05 (90 days after it was posted) and is lowered to notice. A follow-up issue
-asks for the version 2 packages of the TypeScript SDK to be bound in the scope file,
+2027-02-05 (90 days after it was posted) and is lowered to notice. Follow-up
+ai-tools-alerts#dn48 asks for the version 2 packages of the TypeScript SDK to be bound in the scope file,
 which is a scope version change with its own review.
 
 ### d. CVE-2026-109527 and CVE-2026-111760
@@ -196,8 +198,9 @@ in-scope thread whenever its advisory's fingerprint changes, and the level is in
 fingerprint. All nine, OpenSSH, Chromium, containerd and the MCP threads have catalog
 roots today (the poster's catalog state, read 2026-12-14). So:
 
-- Each SDK thread lowered to notice gets a new catalog root at notice in the run after
-  its lowering (catalog products start at notice). That is the catalog's ordinary
+- Each SDK thread lowered to notice gets a new catalog root at notice, in the run that
+  lowers it or a later one (the catalog snapshot follows the recompute in the same run;
+  catalog products start at notice). That is the catalog's ordinary
   response to a level change, sent by the scheduled run; up to `MAX_PER_RUN` a run.
 - OpenSSH and Chromium lowered to notice no longer start (an out notice starts
   nothing), so they leave the catalog's snapshot and get no new root; their earlier
@@ -214,11 +217,13 @@ roots today (the poster's catalog state, read 2026-12-14). So:
 - Rollback, as the 55r9 recipe separates tool and state: stop the poster's schedule;
   keep the live state directory as it is (never restore an older copy of it: the
   ledger, the send journal, the sent-event record and the checkpoint obligations move
-  together, and an older copy would disown events already signed); reinstall the v0.8.1
-  executable from the tool backup; then, under the ledger lock, look for any entry with
-  `ended` and no `claim`, save those values beside the ledger, and remove the key (v0.8.1
-  refuses such an entry); restart the schedule and read the next run's summary line.
-  Before 2027-02-05 no such entry exists.
+  together, and an older copy would disown events already signed); with this release
+  still installed, under the ledger lock, save every `ended` of an entry with no `claim`
+  beside the ledger, keyed by root, and remove the key (v0.8.1 refuses such an entry,
+  and validates the ledger as it takes the lock, so it cannot remove it itself); then
+  reinstall the v0.8.1 executable from the tool backup, check it loads the ledger,
+  restart the schedule and read the next run's summary line. Before 2027-02-05 no such
+  entry exists. The plan gives the steps.
 - Removing `ended` also removes the rule that an ended thread is raised only above the
   level it ended at: under v0.8.1 a thread ended at high and lowered to notice can be
   raised back to high by a source that still states high. That is a member-visible
@@ -229,9 +234,11 @@ roots today (the poster's catalog state, read 2026-12-14). So:
 ## Evidence after the rollout
 
 Run summaries are aggregate, so per thread: the poster's ledger (level, `lowered`,
-`ended`), the recompute state (`dwell`, `recent`, `tripped`), the send journal and sent
-record (the acknowledged event ids of each lowering and catalog root), and the
-checkpoint that lists them. Age steps due in 2027 are reported as predictions.
+`ended`, and each lowering's reply event id per channel, the durable record of an
+acknowledged send), the recompute state (`dwell`, `recent`, `tripped`, captured while
+present), and the signed checkpoint that lists each reply. Catalog roots are never in a
+checkpoint: their record is the catalog state (key, fingerprint, non-null event id).
+Age steps due in 2027, and any wait not yet ended, are reported as predictions.
 
 ## Alternatives considered
 

@@ -77,7 +77,8 @@ class Entry:
     lowered: bool | None = None
     changed: list | None = None
     # ny5g: the highest level readings of prose alone gave the thread when it was planned.
-    # The recompute never lowers below it; absent on entries written before (recompute.floor).
+    # The recompute never lowers below it, held to what the product's class can carry now
+    # (aqcf, recompute.floor); absent on entries written before. A record: never capped here.
     floor: str | None = None
     # gtw9: the standing claim, the text of the newest claim of a level sent for the thread
     # (a root's, a level change's or a renewal's). Only a thread whose root or copy was
@@ -90,7 +91,7 @@ class Entry:
     # 65xv: the level the thread held when the poster stopped renewing it
     # (``main.RENEW_DAYS`` after its level last changed). It is then stepped down as its
     # life on readers runs out, and raised again only above this level; a recorded
-    # raise removes the key. Only a thread with a standing claim has it.
+    # raise removes the key. aqcf: a thread with no claim has it too, lowered once to notice.
     ended: str | None = None
     # kk2q: the channels of the thread whose last level reply is the withdrawal (spec/wire.md
     # "A withdrawal"), sorted; the thread is in the state ``withdrawn`` while any is named.
