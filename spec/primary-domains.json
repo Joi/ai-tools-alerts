@@ -17,6 +17,6 @@
     {"host": "openai.com"},
     {"host": "anthropic.com"},
     {"host": "blog.google"},
-    {"host": "github.com", "paths": ["/advisories/", "*/security/advisories/"], "owners": ["anthropics", "openai", "google-gemini", "nousresearch", "openclaw", "modelcontextprotocol", "nodejs", "python", "golang", "rust-lang", "docker", "moby", "containerd", "opencontainers", "tailscale", "git", "openssh"]}
+    {"host": "github.com", "paths": ["/advisories/", "*/security/advisories/"], "owners": ["anthropics", "openai", "cursor", "google-gemini", "google-github-actions", "nousresearch", "openclaw", "modelcontextprotocol", "nodejs", "python", "golang", "rust-lang", "docker", "moby", "containerd", "opencontainers", "tailscale", "git", "openssh"]}
   ]
 }

@@ -592,10 +592,17 @@ def _names(text: str, token: str) -> bool:
 
 def _is_product(block: Block, scope, entries=None) -> bool:
     """The block's package is this scope's product, by exact identity: the registry
-    key ``ecosystem:name`` where GitHub names a registry, else the name alone."""
-    key = f"{block.ecosystem}:{block.name}" if block.ecosystem in _REGISTRIES else block.name
-    hit = scope_of(key, entries=entries)
-    return hit is not None and hit.name == scope.name
+    key ``ecosystem:name`` where GitHub names a registry, else the name alone. A block
+    with no registry (the Software label) is also read as ``other:name``: GitHub's API
+    gives such a package the ecosystem "other" or none, and the ruleset reads both by
+    these two keys, so the poster and a member's check name the same product (36r3:
+    Cursor's advisories name the bare word "Cursor", which is nobody's identity)."""
+    if block.ecosystem in _REGISTRIES:
+        keys = [f"{block.ecosystem}:{block.name}"]
+    else:
+        keys = [block.name, *([f"other:{block.name}"] if block.ecosystem == "" else [])]
+    hits = (scope_of(k, entries=entries) for k in keys)
+    return any(hit is not None and hit.name == scope.name for hit in hits)
 
 
 UNEXPRESSED = "unexpressed"  # a fix or range the vendor states and the schema cannot carry; never published
