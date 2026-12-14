@@ -173,6 +173,7 @@ def test_a_failing_alert_command_changes_no_run_and_the_text_is_sent_by_the_next
     assert owed.startswith("aitools-alerts-poster: the collector record was refused in 3 runs in a row")
     got = tmp_path / "alerts.txt"
     script(cmd, f'cat >> "{got}"')
+    monkeypatch.setattr(health, "TIMEOUT", 30.0)  # the short limit was for the command that fails
     runs(env, 1, 3)
     assert got.read_text().splitlines() == [owed]  # delivered once, by the next run
     assert json.loads(env.config.health_state.read_text())["owed"] is None

@@ -1,6 +1,6 @@
 # Run: 55r9-collector-record-limit-and-alert
 Instruction: Read TASK-ai-tools-alerts#55r9.md in this worktree root, then run `kata show ai-tools-alerts#55r9` and follow the brief and the dispatch rules. (ai-tools-alerts#55r9: the poster rejects the collector's run record as unreadable on most runs since 2026-12-04. Find the cause, say what was missed, fix it where the fault is with a test that fails on the 12-09 record shape, make repeated rejection raise an alert on the existing route, say whether the "not read this run" backlog is rotation or starvation, roll out and confirm three scheduled runs.)
-Stage: committing
+Stage: done
 Rung: heavy (start-floor heavy: hard-trigger, live deploy path: the evaluator named the rollout to the live poster and noted the diff alone would not trigger; BR1 REV1 NOV1 INT1 FC1 = 5; dispatch floor was medium)
 Lens: "This is a public repository: never write a host name, home path, person or session id into a commit or doc"; "reusing the existing alert route, not building a new one"; "fix it where the fault is, with a test that fails on the 12-09 record shape"
 Spec: docs/superpowers/specs/2026-12-09-55r9-collector-record-limit-and-alert-design.md   Plan: docs/superpowers/plans/2026-12-09-55r9-collector-record-limit-and-alert.md
@@ -31,6 +31,9 @@ Pass 1 [code:all]: 0B/7S/5C/0R · fixed -/- · velocity = (—→12, escalation 
 The three chunks are one commit and one code review: together they are under 600 changed lines and the spec and plan reviews had already shaped the second while the first was being written.
 
 ## Notes
+- Landed: the change merged as 43ea355; signed tag v0.8.1 on cad8ddb; the pin merged as 09552f3. Installed on the poster machine from the verified tag at 2026-12-09T11:23Z.
+- After the install the scheduled runs at 12:20Z, 13:20Z and 14:20Z each read the collector record (`collector:ok`, 984, 1008 and 1011 candidates) and posted nothing: nothing postable was waiting. The record was 19,247,746 bytes, 28.7% of the limit, read in 0.15 seconds.
+- Advisory reads after the fix, last 24 runs: 24 to 29 ids not read per run, no id unread in all of them, longest unread stretch 3 hours. Rotation, not starvation. Only three of those runs are after the fix.
 - Gate at 56c0b5a51a2ad6b4840c904d8c4e72b54343b3a9, in a single-branch clone: public scan clean (known history hits only), 4243 passed, 1 skipped, exit 0. The changed test files also pass on Python 3.11.
 - Not a repoman-managed repository: the ending is a pull request this session merges, then the signed tag v0.8.1, the install and the pin, all recorded on the issue.
 - The gate (`scripts/test-gate.sh`) is run in a single-branch clone of the branch, as the earlier releases did: in the shared checkout the public scan's history pass also reads other worktrees' local refs.
