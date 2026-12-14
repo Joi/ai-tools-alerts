@@ -93,6 +93,11 @@ class Entry:
     # life on readers runs out, and raised again only above this level; a recorded
     # raise removes the key. aqcf: a thread with no claim has it too, lowered once to notice.
     ended: str | None = None
+    # aqcf: the highest level the thread has stated, its root's and every reply's, when
+    # known: written from the first lowering on (before it, the level is the highest).
+    # Absent on a thread lowered before this key: unknown, taken as critical. A reader
+    # shows a thread at this level while a lowering waits (``recompute.below_widest``).
+    widest: str | None = None
     # kk2q: the channels of the thread whose last level reply is the withdrawal (spec/wire.md
     # "A withdrawal"), sorted; the thread is in the state ``withdrawn`` while any is named.
     # ``level`` and ``advisory`` keep what the thread stood at, which released readers still
@@ -207,6 +212,7 @@ def _entry_ok(e) -> bool:
             and ("claim" not in e or (isinstance(e["claim"], str) and bool(e["claim"])))
             and ("root_ids" not in e or (_strs(e["root_ids"]) and bool(e["root_ids"]) and "claim" in e))
             and ("ended" not in e or (isinstance(e["ended"], str) and e["ended"] in schema.LEVELS))
+            and ("widest" not in e or (isinstance(e["widest"], str) and e["widest"] in schema.LEVELS))
             and ("withdrawn" not in e or (_strs(e["withdrawn"]) and bool(e["withdrawn"])
                                           and e["withdrawn"] == sorted(set(e["withdrawn"]))
                                           and set(e["withdrawn"]) <= set(e["channel_ids"])))
@@ -598,6 +604,8 @@ class Ledger:
             # gtw9: ``changed_at``, no later than the reply is dated: a reader counts the level
             # from that date, and a replay after a stopped run records in a later run.
             e["changed"] = [t for t in e.get("changed", []) if now - t < QUIET][-49:] + [stamp]
+            if "widest" in e or not e.get("lowered"):  # aqcf: known, or the level is the highest yet
+                e["widest"] = max(e.get("widest", e["level"]), e["level"], adv.level, key=("notice", "high", "critical").index)
             if wire.is_lowering({"level": adv.level}, e["level"]) or withdrawn is True:
                 e["lowered"] = True
             else:  # 65xv: a raise makes an ended thread an ordinary one; its clock starts from here

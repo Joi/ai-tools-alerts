@@ -2546,12 +2546,12 @@ class Run:
         one a level: a reader shows a thread at its widest level while a lowering waits
         for its check or its 72 hours, so a second step would put back the level the
         first had taken away, and with no decay there is no life for each level to run
-        down. A thread at notice, or lowered once already (``recompute.once_lowered``),
+        down. A thread at notice, or standing below its widest level (``recompute.below_widest``),
         has nothing to lower and is not ended: it stays as it is. A step not sent keeps no root out of the
         checkpoint: listed, such a thread loses nothing, and the step's reply must be
         listed for readers to apply it."""
         if compose.is_synthetic(e.advisory.get("id")) or e.gone or RANK[e.level] == 0 \
-                or recompute.once_lowered(e) or e.root_event_id in self.again:
+                or recompute.below_widest(e) or e.root_event_id in self.again:
             return  # a thread with nothing to lower is not ended either: ended, it would
             # join no new advisory by fix (``_fix_thread``) and release no member (``lead``)
         t = max([e.posted_at, *(e.changed or ())])

@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 
 from aitools_alerts.poster import compose, ledger, rules
 from aitools_alerts.poster.candidates import Candidate, Source
+from aitools_alerts.poster import recompute
 from aitools_alerts.poster.ledger import Ledger, LedgerError
 
 KEV = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
@@ -345,6 +346,10 @@ def test_a_level_change_is_counted_once_and_a_lowering_marks_the_thread(tmp_path
         led.record_reply("r1", dataclasses.replace(adv, level="high"), {"feed": "a3"}, now=T0 + 8 * DAY)
         e = led.thread("r1")
         assert e.changed == [T0 + 8 * DAY] and e.lowered is True  # the older time is past seven days; the mark stays
+        assert e.widest == "critical" and recompute.below_widest(dataclasses.replace(e, claim=None))
+        led.record_reply("r1", adv, {"feed": "a4"}, now=T0 + 9 * DAY)  # aqcf: raised back to its widest
+        e = led.thread("r1")
+        assert e.widest == "critical" and not recompute.below_widest(dataclasses.replace(e, claim=None))
         led.learn_floor("r1", "high")
         led.learn_floor("r1", "severe")  # not a level: ignored
         assert led.thread("r1").floor == "high" and [x.root_event_id for x in led.entries()] == ["r1"]

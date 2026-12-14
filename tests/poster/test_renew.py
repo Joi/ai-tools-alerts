@@ -613,8 +613,9 @@ def test_a_step_of_a_thread_with_no_claim_that_compose_refuses_costs_nothing_els
     assert [c[0] for c in steps(day(env, 91, relay=PutRelay()))] == ["feed"] and entries(env)[0]["level"] == "notice"
 
 
-def test_a_thread_with_no_claim_already_at_notice_ends_and_is_sent_nothing(env, monkeypatch):
-    """Lowered to notice by its source on day 1, it ends 90 days later with nothing to send."""
+def test_a_thread_with_no_claim_already_at_notice_is_not_ended_or_sent_anything(env, monkeypatch):
+    """Lowered to notice by its source on day 1: nothing to lower, so it is never ended (it also
+    stands below its widest level; a notice never starts a thread, so no unlowered one exists)."""
     monkeypatch.setattr(main, "ROOT_CLAIMS", False)
     post(env)
     env.api.put(G, ghsa_json(G, **WEAK))
@@ -643,7 +644,7 @@ def test_a_thread_with_no_claim_and_work_in_flight_ends_on_a_later_run(env, monk
     assert not steps(day(env, 91))
 
 
-def test_a_thread_with_no_claim_lowered_once_ends_and_is_not_stepped(env, monkeypatch):
+def test_a_thread_with_no_claim_below_its_widest_level_is_not_ended_or_stepped(env, monkeypatch):
     monkeypatch.setattr(main, "ROOT_CLAIMS", False)
     post(env)
     data = json.loads(env.config.ledger.read_text())

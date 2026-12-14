@@ -132,10 +132,14 @@ can decay only when its root carries a renewal ... a reply must not be able to e
 alert"). The root of a posted thread cannot change, so a claim on a later reply enrols
 nothing; enrolling would mean posting the thread again, a new root and a duplicate alert.
 
-### The once-lowered rule (from the code review)
+### The below-widest rule (from the code review and its delta)
 
-A thread whose root carries no claim and whose ledger records a published lowering
-(`Entry.lowered`) is not lowered again, by `judge` or by `_age` (`recompute.once_lowered`).
+A thread whose root carries no claim and that stands below the highest level it has
+stated is not lowered again, by `judge`, by `_age`, or by a reply that would end its
+withdrawal below that level (`recompute.below_widest`). The ledger keeps that level
+(`Entry.widest`), written from a thread's first lowering on; on a thread lowered before
+the key existed it is unknown and taken as critical. A raise back to it clears the rule,
+on readers (`pull._bot_reply` drops the waiting offer) and here.
 A reader shows a thread at its widest level while a lowering waits, and a newer
 lowering replaces the offer it had applied (`pull.standing`), so on such a thread a
 second lowering that no member's check can confirm (no claim, so `verify.claimed` is
@@ -143,8 +147,10 @@ false) would bring the first lowering's higher level back for at least 72 hours,
 good where the member's check reads more. On today's ledger that is OpenSSH alone:
 critical lowered to high, which every reader would show at critical again while a
 lowering to notice waited. It stays at high; ending it needs a reader that keeps an
-applied lowering while a newer one waits, which 1qdg takes up. The thread still ends
-A raise is unaffected. Neither it nor a thread already at notice is ended (Stage 1 code
+applied lowering while a newer one waits, which 1qdg takes up. A withdrawn thread with
+no claim whose advisory returns supporting less than its widest level stays withdrawn:
+on readers the withdrawal reads as notice while it waits, and the reply would show the
+widest level for that wait instead. A raise is unaffected. Neither it nor a thread already at notice is ended (Stage 1 code
 review): `ended` takes a thread out of fix-joining (`_fix_thread`) and member release
 (`lead`), which fits a thread leaving readers and not one that stays on them for good,
 so `_age` ends only a thread it then lowers.
@@ -208,8 +214,9 @@ nothing for git.
 - MCP Inspector (five, catalog with `channel_if`): ceiling high, unchanged. "MCP servers
   and clients" (six): the former name of channel products, ceiling critical, unchanged
   (1qdg). Claude Code, OpenClaw, Hermes: channel, unchanged.
-- Point b: every thread with no claim ends at 90 days from its last level change. The
-  first, the threads posted 2026-11-07, end on 2027-02-05; nothing ends earlier.
+- Point b: a thread with no claim, above notice and not below its widest level, ends
+  at 90 days from its last level change and is lowered to notice. The first, the
+  threads posted 2026-11-07, end on 2027-02-05; nothing ends earlier.
 
 ### The catalog channel
 

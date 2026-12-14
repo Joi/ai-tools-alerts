@@ -121,16 +121,18 @@ def test_a_git_thread_keeps_a_floor_of_high(env, floor):
 def test_a_withdrawn_advisory_takes_a_catalog_thread_with_a_recorded_high_floor_out_and_back(env):
     """With the floor held to notice, what the sources state decides, as for any thread
     whose prose floor is notice (kk2q): the withdrawal after 24 hours of complete reads,
-    and back to notice, the catalog's level, in the run that reads it published again."""
+    and, published again with only notice supported, no reply: the thread has no claim, so on
+    readers the withdrawal waits as an offer, and a notice reply would replace it and show high
+    while it waited (``recompute.below_widest``). A read supporting high restores it."""
     from test_withdrawn_state import moved, moves
     sdk_thread(env, floor="high")
     env.api.put(G, ghsa_json(G, withdrawn_at="2026-11-06T00:00:00Z", **SDK))
     assert moved(env, 1, 24) == [] and entries(env)[0]["level"] == "high"
     assert moves(run(env, 25)) == ["withdrawn"] and entries(env)[0]["withdrawn"] == ["feed"]
     env.api.put(G, ghsa_json(G, **SDK))
-    assert moved(env, 26, 26) == [(26, "notice")]
+    assert moved(env, 26, 30) == [] and entries(env)[0]["withdrawn"] == ["feed"]
     (e,) = entries(env)
-    assert "withdrawn" not in e and e["level"] == "notice" and "claim" not in e
+    assert e["widest"] == "high" and "claim" not in e
 
 
 def test_a_withdrawn_catalog_thread_with_a_recorded_high_floor_is_raised_only_to_what_a_read_supports():
@@ -152,6 +154,11 @@ def test_a_thread_with_no_claim_lowered_once_is_not_lowered_again(env):
     env.config.ledger.write_text(json.dumps(data))
     env.api.put(G, ghsa_json(G, **SDK))
     assert sent(env, 1, 40) == [] and state(env)["dwell"] == {} and entries(env)[0]["level"] == "high"
-    assert recompute.once_lowered(replace(entry_at(), claim=None, lowered=True))
-    assert not recompute.once_lowered(replace(entry_at(), claim="x", lowered=True))
-    assert not recompute.once_lowered(replace(entry_at(), claim=None, lowered=None))
+    e = replace(entry_at(), claim=None, lowered=True, level="high")
+    assert recompute.below_widest(e)  # widest unknown: taken as critical
+    assert recompute.below_widest(replace(e, widest="critical"), "notice")
+    assert not recompute.below_widest(replace(e, widest="critical"), "critical")  # a full restore is allowed
+    assert not recompute.below_widest(replace(e, widest="high"))  # raised back to its widest: may be lowered again
+    assert not recompute.below_widest(replace(e, claim="x"))
+    assert not recompute.below_widest(replace(e, lowered=None))
+

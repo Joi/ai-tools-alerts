@@ -63,9 +63,13 @@ Files:
     thread ends by age too (aqcf).
 - `aitools_alerts/poster/main.py` `Run._renew` (line 2463): an entry with no claim
   (`e.claim is None`) goes to a new `Run._age(e, steps)`: skip synthetic, `gone`, a
-  clock behind `t = max([posted_at, *(changed or ())])`, and busy; if `e.ended is None`
-  and `now - t >= RENEW_DAYS * 86400`, end it; if ended, above notice and not in
-  `self.again`, queue `(None, e, None)` in `steps`. The steps loop calls `lapsing` on a
+  thread at notice, one `recompute.below_widest` holds and one in `self.again` (none of
+  these is ended: there is nothing to lower); then skip a clock behind
+  `t = max([posted_at, *(changed or ())])` and busy; if `e.ended is None` and
+  `now - t >= RENEW_DAYS * 86400`, end it; once ended, queue `(None, e, None)` in
+  `steps`. (Amended after the code review: the guards before ending, and
+  `below_widest` with `Entry.widest` in `ledger.py` and `recompute.py`, also checked
+  in `judge` and in `leaving` for a withdrawn thread.) The steps loop calls `lapsing` on a
   failed step only when `old` is not None.
 - `Run._step_down(e, old)`: with `old` None the lower level is notice (one step); the
   ended path is otherwise unchanged (`days` from `posted_at`, `AGED`, `_checked` gives
@@ -120,10 +124,13 @@ it cannot itself remove the key it refuses.
    `<ledger>.lock`, as `Ledger` takes it), write `<ledger>.aqcf-ended.json`
    (`{root_event_id: ended}` for every entry with `ended` and no `claim`), then remove
    those keys and write the ledger atomically. Before 2027-02-05 the set is empty.
-   In the same write, for every entry in the state `withdrawn` whose recorded `floor`
-   is above `Ruleset.ceiling` of its product, save the floor in the same file and set it
-   to the ceiling: v0.8.1 reads the floor uncapped, and its `leaving` would raise such a
-   thread back to the old floor while its advisory is still withdrawn.
+   In the same write remove `widest` from every entry (0.8.1 refuses an unknown key),
+   saving it in the same file. And for every entry in the state `withdrawn`, compute
+   0.8.1's floor (`floor` if recorded, else the lower of `level` and the ruleset's
+   `reading_cap`); where it is above `Ruleset.ceiling` of the product, save whether
+   `floor` was present and its value, and write `floor` as the ceiling: 0.8.1 reads the
+   floor uncapped, and its `leaving` would raise such a thread back to that floor while
+   its advisory is still withdrawn.
 3. Reinstall the v0.8.1 executable from the tool backup made at install. Never restore
    the state directory from a backup (spec).
 4. Check that v0.8.1 loads the ledger (`aitools-alerts-poster pending`), restart the

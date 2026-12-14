@@ -458,8 +458,13 @@ def leaving(entry, found: str, known: bool, counted, rs, scope=None) -> str | No
     nothing."""
     low = floor(entry, rs, scope)
     if found != ruleset.NONE or rs.rank(low) > rs.rank("notice"):
-        return rs.highest(found, low, "notice")
-    return "notice" if known and not any(_stated(counted)) else None
+        level = rs.highest(found, low, "notice")
+    else:
+        level = "notice" if known and not any(_stated(counted)) else None
+    # aqcf: on a reader the withdrawal is an offer; a reply below the widest level would
+    # replace it and show that level while it waits. Stay withdrawn: unconfirmed, the
+    # withdrawal reads as notice there, and a member whose check reads more shows it.
+    return None if level is not None and below_widest(entry, level) else level
 
 
 def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
@@ -529,7 +534,7 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
         # no completeness, and it ends a wait for a lower one.
         dwell.pop(root, None)
         return None
-    if once_lowered(entry):
+    if below_widest(entry):
         dwell.pop(root, None)  # aqcf: a second lowering would show the widest level on readers
         return None
     if not known or (kev and gone - seen):
@@ -551,16 +556,22 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     return None
 
 
-def once_lowered(entry) -> bool:
-    """Whether a lowering of the thread now would be a second one that no member's check
-    can settle: its root carries no claim (so ``verify.claimed`` is false and the lowering
-    waits for its 72 hours, or for good where the check reads more) and a lowering of it
-    is already published (``Entry.lowered``). A reader shows a thread at its widest level
-    while a lowering waits, and a newer lowering replaces the one it had applied
-    (``pull.standing``), so the second would bring the first's higher level back for
-    its wait. Such a thread stays where its first lowering left it (ai-tools-alerts#aqcf:
-    the OpenSSH thread, critical lowered to high; ai-tools-alerts#1qdg)."""
-    return entry.claim is None and entry.lowered is True
+def below_widest(entry, level=None) -> bool:
+    """Whether a lowering of the thread to ``level`` (default: any) now would replace one
+    a reader may have applied, with nothing a member's check can settle: its root carries
+    no claim (so ``verify.claimed`` is false and the lowering waits for its 72 hours, or
+    for good where the check reads more) and the thread already stands below the highest
+    level it stated (``Entry.widest``; unknown on a thread lowered before the ledger kept
+    it, taken as critical). A reader shows a thread at its widest level while a lowering
+    waits, and a newer one replaces the one it had applied (``pull.standing``), so this
+    one would bring that higher level back for its wait. Such a thread stays where it is
+    (ai-tools-alerts#aqcf: the OpenSSH thread, critical lowered to high; #1qdg). A raise
+    to the widest level clears it on the reader, and here."""
+    if entry.claim is not None or entry.lowered is not True:
+        return False
+    widest = entry.widest if entry.widest in _LEVELS else "critical"
+    current = "notice" if entry.gone else entry.level
+    return _LEVELS.index(current) < _LEVELS.index(widest) and (level is None or level != widest)
 
 
 def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:
