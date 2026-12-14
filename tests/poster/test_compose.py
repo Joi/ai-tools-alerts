@@ -933,3 +933,15 @@ def test_copy_post_refuses_what_must_not_post(monkeypatch):
     monkeypatch.setattr(compose.schema, "parse_post", lambda text: None)
     with pytest.raises(ValueError, match="parse back"):
         compose.copy_post(adv, sc)
+
+
+def test_a_fix_per_range_publishes_the_covering_range_and_no_fixed_version():  # 431b
+    c = cand(fixed="2026.11.4", affected=">=2026.9.2,<2026.11.4", fix_per_range=True, injection_exec=False)
+    text, adv = root(c, ("high", "fields"))
+    assert (adv.products[0].affected, adv.products[0].fixed, adv.actions) == (">=2026.9.2,<2026.11.4", None, [])
+    assert "Do: upgrade Claude Code to the fixed release the source names." in text and "or later" not in text
+    assert compose.fix_unexpressed(c)
+    # no upgrade action can be published, so the level holds below critical (9kgk)
+    kev = dataclasses.replace(c, id="CVE-2026-0001", exploited=True)
+    assert rules.level_for(dataclasses.replace(kev, fix_per_range=False), scope(c), True)[0] == "critical"
+    assert rules.level_for(kev, scope(c), True) == ("high", "no-action")

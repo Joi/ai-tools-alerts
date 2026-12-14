@@ -885,7 +885,7 @@ def _fix_group(members, scope_name, ledger):
     fixed = c.fixed[1:] if c.fixed[:1] in ("v", "V") else c.fixed
     ranges = {m.affected.strip() if isinstance(m.affected, str) and m.affected.strip() else None for m in members}
     affected = ranges.pop() if len(ranges) == 1 else None if None in ranges else f"<{fixed}"
-    return replace(c, affected=affected)
+    return replace(c, affected=affected, fix_per_range=False)  # 431b: a group's one fix covers its members
 
 
 def _merged(members, scope_name, ledger):
@@ -913,7 +913,7 @@ def _merged(members, scope_name, ledger):
         source_title=next((c.source_title for c in members if getattr(c, "source_title", None)), None),
         trojanized=any(c.trojanized is True for c in members),
         injection_exec=any(c.injection_exec is True for c in members),
-        fixed=fix.fixed, affected=fix.affected,
+        fixed=fix.fixed, affected=fix.affected, fix_per_range=fix.fix_per_range,  # 431b: one read's three
         # every member's severity text, so B2's rule sees it whichever order (never published)
         advisory_severity="; ".join(dict.fromkeys(severities)) or None,
         # the pages' words only (dmmf); compose publishes the loudest

@@ -1264,7 +1264,8 @@ class Run:
             if f"{scope.name}|{c.id.casefold()}" in self.state["waiting"] \
                     and self.now - self.first_seen(scope.name, [c.id]) < RETRY_DAYS * 86400:
                 self.defer([(c, scope)])
-        return replace(c, aliases=tuple(aliases), fixed=ev.fixed, affected=ev.affected, sources=tuple(kept),
+        return replace(c, aliases=tuple(aliases), fixed=ev.fixed, affected=ev.affected, fix_per_range=ev.per_range,
+                       sources=tuple(kept),
                        source_title=title, source_text=text,
                        severity_word=ev.severity,  # dmmf: the page's word, alone
                        readings=readings,
@@ -1368,6 +1369,8 @@ class Run:
         """(the candidate, its level, the reason) against its thread; ``entry`` is None
         for a new one."""
         c = self._tied(c, entry)  # 3qyq: only readings the source ties to the post's first id
+        if c.fix_per_range and entry is not None and not _per_range_ok(entry):
+            c = replace(c, fix_per_range=False)  # 431b: this thread keeps one fix, so it is rated with it
         if entry is not None and entry.joined:
             # btqg: so too a KEV listing, on a thread an advisory joined by its fix: a member's
             # check reads the CVEs its first id names, so a joined advisory's own listing
@@ -1641,7 +1644,10 @@ class Run:
             if test:  # the digest would list it without its marker
                 raise ValueError("a synthetic entry is never held for the digest")
             self.hold(scope.name, adv, title,
-                      read=any(f"{scope.name}|{i.casefold()}" in self.boxed for i in (c.id, *c.aliases)))
+                      read=any(f"{scope.name}|{i.casefold()}" in self.boxed for i in (c.id, *c.aliases)),
+                      # 431b: what a read of one member gives a held group: its highest fix, as before
+                      part=compose.root_post(replace(c, fix_per_range=False), (level, reason), scope,
+                                             posted_at=self.now)[1].products[0] if c.fix_per_range else None)
             return []
         chans = CHANNELS_FOR[level]
         claim = self._claim(rules._readings(c), [adv.id, *adv.aliases], scope.name) if ROOT_CLAIMS else None
@@ -1687,7 +1693,7 @@ class Run:
             affected = f"<{fixed}" if fixed and was["affected"] and new["affected"] else None
         return {"fixed": fixed, "affected": affected}
 
-    def hold(self, scope, adv, title=None, read=False):
+    def hold(self, scope, adv, title=None, read=False, part=None):
         """Hold a notice for the digest, or merge this sighting into the one held.
 
         ``read`` (6wy8): the sighting's fix and range are what a repository advisory
@@ -1698,7 +1704,9 @@ class Run:
         replaces both together: one read's fix is never paired with another's range.
         A read of some of its ids (one member of a held fix group, faxq, or a group that
         shares a member with it) is not a read of the notice, and only widens it
-        (``_cover``): no member is left with a fix or a range narrower than its own."""
+        (``_cover``): no member is left with a fix or a range narrower than its own.
+        ``part`` (431b): the product such a read widens a group by, when it is not the
+        one ``adv`` publishes (a fix per range publishes none; a group keeps one fix)."""
         a = asdict(adv)
         known = set(self.state["digested"])
         for h in self.state["held"]:
@@ -1721,7 +1729,7 @@ class Run:
                 new, was = a["products"][0], h["adv"]["products"][0]
                 whole = set(self._notice_keys(scope, h["adv"])) <= set(self._notice_keys(scope, a))
                 got = was if not read else {**was, "fixed": new["fixed"], "affected": new["affected"]} if whole \
-                    else {**was, **self._cover(was, new)}
+                    else {**was, **self._cover(was, asdict(part) if part is not None else new)}
                 if got != was:  # 0dvh: a fix or range read later reaches the digest; 6wy8: as one read gave them
                     h["adv"] = {**h["adv"], "products": [got], "actions": [
                         {"verb": "upgrade", "target": got["name"], "value": got["fixed"]}] if got["fixed"] else []}
@@ -1831,18 +1839,22 @@ class Run:
                 extra.append(s)
         unpublished = [i for i in dict.fromkeys([*ids, *entry.aliases])
                        if i.casefold() not in prev_ids and compose.public_id(i) and i.casefold() not in hidden]
+        group = compose.covers(prev)[0] not in (0, 1) or entry.joined
         k = replace(  # the thread's identity and everything already known, plus what is new
             c, id=prev.id, aliases=tuple(prev.aliases) + tuple(unpublished),
             fixed=c.fixed if own_fix else was.fixed,
+            fix_per_range=c.fix_per_range and not (joined or group) and _per_range_ok(entry),  # 431b
             # a range the schema cannot say is kept raw when none is known: no "not stated" (0dvh)
             # faxq: one member's sighting never narrows a fix group's range, which covers them
             # all; a range that differs widens it to everything before the fix
             # btqg: so does a thread a member joined by its fix, before a reply names it;
             # the member joining widens it to cover the member's own
             affected=_join_range(was, c) if joined
-            else _group_range(was, c, c.fixed if own_fix else was.fixed) if compose.covers(prev)[0] not in (0, 1)
-            or entry.joined
-            else c.affected if compose.schema_affected(c.affected) else (was.affected or c.affected),
+            else _group_range(was, c, c.fixed if own_fix else was.fixed) if group
+            # 431b: the read's own fix comes with the read's own range, one the schema cannot
+            # say included ("see the source"): never the thread's older range beside it
+            else c.affected if compose.schema_affected(c.affected) or (own_fix and compose.range_unexpressed(c))
+            else (was.affected or c.affected),
             sources=tuple(prev.sources) + tuple(extra),
             source_title=title or entry.source_title)  # faxq: a copy's headline; btqg: the thread's when joined
         text, new = compose.root_post(k, (level, reason), scope, posted_at=prev.posted_at)
@@ -3118,6 +3130,17 @@ def _epoch(v) -> int | None:
     if len(v) == 10:  # a date only (KEV dateAdded): judged at its day's end, so an
         return int(t.timestamp()) + 86399  # entry added on the floor's own day is never "old"
     return int(t.timestamp())
+
+
+def _per_range_ok(entry) -> bool:
+    """431b: whether thread ``entry`` may publish a fix per range (no fixed version): not a
+    fix group or a joined thread, whose one fix covers every member, and not a critical,
+    which carries a complete action (9kgk) on every copy of it."""
+    try:
+        group = compose.covers(schema.validate(entry.advisory))[0] not in (0, 1)
+    except (ValueError, TypeError):
+        return False  # a thread whose state does not read keeps its one fix
+    return not (entry.joined or group or entry.level == "critical")
 
 
 def _group_range(was, c, fixed) -> str | None:

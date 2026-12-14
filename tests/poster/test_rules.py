@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import pytest
 
-from aitools_alerts import schema, verify
+from aitools_alerts import schema, verify, versions
 from aitools_alerts.poster import candidates, compose, rules
 from pages import advisory_page
 from advisories import Api, ghsa_json
@@ -402,12 +402,13 @@ def test_read_advisory_reads_every_row_and_every_range_of_a_real_page():
     assert p.blocks == (rules.Block("@modelcontextprotocol/inspector", "npm", ">= 2.0.0, <= 2.16.0", "2.17.0"),
                         rules.Block("@modelcontextprotocol/inspector", "npm", "<= 1.0.6", "1.0.7"),
                         rules.Block("@modelcontextprotocol/inspector-server", "npm", "<= 1.0.6", "1.0.7"))
-    # The notice of 2026-11-27 said one range and no fix. Both ranges are the product's: the fix
-    # is the highest patched version and the range is stated, not carried (dmmf).
+    # The notice of 2026-11-27 said one range and no fix. Both ranges are the product's, each with
+    # its own fix: the post states the range covering both and no fixed version (431b); ``fixed``
+    # stays the highest patched version, which the level and the fix groups read.
     scope = rules.scope_of("@modelcontextprotocol/inspector")
     c = cand(id=GI, product_text="@modelcontextprotocol/inspector", sources=(Source(INSPECTOR + GI, None),))
     ev = rules.evidence(c, scope, served({INSPECTOR + GI: (200, ROWS)}))
-    assert ev.structured and (ev.fixed, ev.affected) == ("2.17.0", rules.UNEXPRESSED)
+    assert ev.structured and ev.per_range and (ev.fixed, ev.affected) == ("2.17.0", "<=2.16.0")
     assert ev.packages == (("npm", "@modelcontextprotocol/inspector", ">= 2.0.0, <= 2.16.0", "2.17.0"),
                            ("npm", "@modelcontextprotocol/inspector", "<= 1.0.6", "1.0.7"))
 
@@ -457,7 +458,7 @@ def test_ranges_of_one_package_pair_with_their_patched_versions_by_place():
         assert page.count("Bow-row") == 1  # one package, one row
         return rules.evidence(ghsa_cand(), CLAUDE, served({REPO + G1: (200, page)}))
     two = ev([(">= 2.0.0, <= 2.16.0", "2.17.0"), ("<= 1.0.6", "1.0.7")])
-    assert (two.fixed, two.affected) == ("2.17.0", rules.UNEXPRESSED)
+    assert two.per_range and (two.fixed, two.affected) == ("2.17.0", "<=2.16.0")  # 431b: a fix per range
     assert [p[2:] for p in two.packages] == [(">= 2.0.0, <= 2.16.0", "2.17.0"), ("<= 1.0.6", "1.0.7")]
     # One of the ranges has no patch ("None" at its place): no version is safe for all.
     part = ev([(">= 2.0.0, <= 2.16.0", None), ("<= 1.0.6", "1.0.7")])
@@ -618,7 +619,7 @@ def test_fixed_is_the_highest_patched_version_and_the_range_needs_one_block():
     two = ev(blocks=[("@anthropic-ai/claude-code", "npm", "< 1.2.9", "1.2.9"),
                      ("claude code", None, "< 2.1.251", "v2.1.251"),
                      ("Claude Desktop", "anthropic", "< 9.0", "9.0")])  # the third is another product
-    assert (two.fixed, two.affected) == ("2.1.251", rules.UNEXPRESSED)  # dmmf: ranges stated, none carried
+    assert two.per_range and (two.fixed, two.affected) == ("2.1.251", "<2.1.251")  # 431b: a fix per range
     # One of the product's packages fixed in 1.9.0, another (2.x) with no patch: no version is safe for all.
     mixed = ev(blocks=[("@anthropic-ai/claude-code", "npm", "< 1.9.0", "1.9.0"), ("claude code", None, ">= 2.0.0", "None")])
     assert (mixed.fixed, mixed.affected) == (None, rules.UNEXPRESSED)
@@ -1224,3 +1225,56 @@ def test_rule_of_fields_is_the_level_of_every_claim_the_poster_builds():
         seen["reading"] += rules.basis(c, scope, lvl) == "reading"
     # the generator reaches every level, both bases; a critical needs its fix (9kgk), so fewer of those
     assert seen["critical"] > 5 and min(v for k, v in seen.items() if k != "critical") > 20, seen
+
+
+# ---------------------------------------------------------------- 431b: a fix per range
+OPENCLAW_ROWS = [(">= 2026.9.2, < 2026.10.33", "2026.10.33"), (">= 2026.11.1, < 2026.11.4", "2026.11.4")]
+
+
+def per_range_ev(rows):
+    page = advisory_page(G1, blocks=[("@anthropic-ai/claude-code", "npm", a, f) for a, f in rows])
+    return rules.evidence(ghsa_cand(), CLAUDE, served({REPO + G1: (200, page)}))
+
+
+def test_two_ranges_with_their_own_fixes_give_a_covering_range_the_members_check_confirms():  # 431b
+    """GHSA-pw3x-g8v8-fvj2's two rows. The highest fix is not the fix of the first range,
+    so a post states the range that covers both and no fixed version: the member's check
+    (verify._states) confirms that for each range, and 2026.11.2 still matches."""
+    ev = per_range_ev(OPENCLAW_ROWS)
+    assert ev.per_range and (ev.affected, ev.fixed) == (">=2026.9.2,<2026.11.4", "2026.11.4")
+    entry = schema.Product("Claude Code", "npm", ev.affected, None)
+    pairs = [verify._pair(r, f) for r, f in OPENCLAW_ROWS]
+    assert all(verify._states(entry, r, f) for r, f in pairs)
+    assert not any(verify._states(schema.Product("Claude Code", "npm", ev.affected, ev.fixed), r, f)
+                   for r, f in pairs[:1])  # the highest fix is refused for the first range
+    assert versions.check("2026.11.2", ev.affected, None) is True
+    assert versions.check("2026.11.4", ev.affected, None) is False
+
+
+@pytest.mark.parametrize("rows, hull", [
+    ([("<= 1.0.6", "1.0.7"), (">= 2.0.0, <= 2.16.0", "2.17.0")], "<=2.16.0"),  # an open lower side
+    ([("< 2", "2"), (">= 3", "3.1")], "*"),  # both sides open
+    ([(">= 1.0, < 2.0", "2.0.1"), ("> 1.0, <= 2.0", "2.1")], ">=1.0,<=2.0"),  # the wider bound at one version
+    ([("< 2, < 99", "2"), (">= 3, < 4", "4")], "<4"),  # within a range its tightest bound, in any order
+    ([("< 99, < 2", "2"), (">= 3, < 4", "4")], "<4"),
+])
+def test_the_covering_range_of_several_ranges(rows, hull):  # 431b
+    ev = per_range_ev(rows)
+    assert ev.per_range and ev.affected == hull
+
+
+@pytest.mark.parametrize("rows, want", [
+    ([("< 2.0", "2.1"), (">= 3.0, < 3.2", "2.1")], ("2.1", rules.UNEXPRESSED)),  # one fix for both: xkbf's rule
+    ([("< 2.0", "2.1"), (">= 3.0, < 3.2", "2.1.0")], ("2.1", rules.UNEXPRESSED)),  # the same version spelled twice
+    ([("< 2.0", None), (">= 3.0, < 3.2", "3.2")], (None, rules.UNEXPRESSED)),  # one range has no fix
+    ([(">= 1.0 || < 0.5", "1.1"), (">= 3.0, < 3.2", "3.2")], ("3.2", rules.UNEXPRESSED)),  # a range the schema cannot say
+])
+def test_several_ranges_without_a_covering_statement_keep_todays(rows, want):  # 431b
+    ev = per_range_ev(rows)
+    assert not ev.per_range and (ev.fixed, ev.affected) == want
+
+
+def test_one_range_with_several_patched_versions_is_a_fix_per_range():  # 431b
+    ev = rules.evidence(ghsa_cand(), CLAUDE, served({REPO + G1: (200, advisory_page(G1, affected="< 2.0",
+                                                                                     patched="1.2.9, 2.1.251"))}))
+    assert ev.per_range and (ev.affected, ev.fixed) == ("<2.0", "2.1.251")

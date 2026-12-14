@@ -379,7 +379,8 @@ def root_post(c, level, scope, *, posted_at: int | None = None, wording=None) ->
     if not (isinstance(c.id, str) and candidates.THREAD_ID.fullmatch(c.id)):
         raise ValueError("the id is not a CVE or GHSA id: the advisory does not post")  # h340
     level, reason = level if isinstance(level, tuple) else (level, None)
-    fixed = schema_fixed(c.fixed)
+    # 431b: a fix per range is published as no fixed version; level_for holds it below critical
+    fixed = None if getattr(c, "fix_per_range", False) is True else schema_fixed(c.fixed)
     stop = level == "critical" and not fixed and reason == "stop-using"
     if level == "critical" and not fixed and reason is not None and not stop:
         # reason None is a thread's standing level, which a run never lowers (plan_known)
@@ -477,8 +478,10 @@ def catalog_post(adv) -> str:
 
 
 def fix_unexpressed(c) -> bool:
-    """A fix the schema cannot express is still a fix: say so, and name no version."""
-    return schema_fixed(c.fixed) is None and isinstance(c.fixed, str) and c.fixed.strip() != ""
+    """A fix the schema cannot express is still a fix: say so, and name no version. So
+    is a fix per range (431b): no one version is the fix of every affected version."""
+    return getattr(c, "fix_per_range", False) is True \
+        or schema_fixed(c.fixed) is None and isinstance(c.fixed, str) and c.fixed.strip() != ""
 
 
 def _ja_title(adv: schema.Advisory) -> str:
@@ -525,13 +528,15 @@ def root_post_ja(adv: schema.Advisory, reason: str | None = None, unexpressed: b
         *_covers_line(adv, ja=True), f"出典: {_primary(adv.sources)}"]))
 
 
-def _change_line_ja(k: str, adv: schema.Advisory, unexpressed: bool = False) -> str:
+def _change_line_ja(k: str, adv: schema.Advisory, unexpressed: bool = False, fix_unexpressed: bool = False) -> str:
     p = adv.products[0]
     return {
         "level": f"レベルは{_JA_LEVEL[adv.level]}になりました。",
         "products": f"影響: {p.name}{_words_ja(p.affected, unexpressed)}。" + (f" 修正版: {p.fixed}。" if p.fixed else ""),
         "actions": _do(p.name, p.fixed, ja=True) if p.fixed and adv.actions
-        else _do(p.name, None, stop=True, ja=True) if adv.actions else "現在、記載された対応はありません。",
+        else _do(p.name, None, stop=True, ja=True) if adv.actions
+        else _do(p.name, None, unexpressed=True, ja=True) if fix_unexpressed  # 431b: the source's fix
+        else "現在、記載された対応はありません。",
         "title": "",  # it changes with the level, whose line says so (faxq)
         "expires_at": "有効期限は解除されました。" if adv.expires_at is None
         else "このアドバイザリには有効期限が設定されました。",
@@ -545,7 +550,7 @@ def _change_line_ja(k: str, adv: schema.Advisory, unexpressed: bool = False) -> 
 def reply_post_ja(merged: schema.Advisory, c, keys, *, reason: str | None = None) -> str:
     """reply_post's body lines in Japanese for the changed ``keys``; no block."""
     body = [UNVERIFIED[0].upper() + UNVERIFIED[1:] + "."] if reason == "unverified" else []
-    body += [line for k in sorted(keys) if (line := _change_line_ja(k, merged, range_unexpressed(c))
+    body += [line for k in sorted(keys) if (line := _change_line_ja(k, merged, range_unexpressed(c), fix_unexpressed(c))
                                              or k == "title" and "level" not in keys and f"件名: {_ja_kind(merged)}")]
     body.append(f"出典: {_primary(_sources(c.sources) or merged.sources)}")
     return _inline("\n".join(body))
@@ -615,13 +620,15 @@ def _headline_kind(adv: schema.Advisory) -> str:
     return re.sub(r" \([^()]*\)$", "", adv.title)
 
 
-def _change_line(k: str, adv: schema.Advisory, unexpressed: bool = False) -> str:
+def _change_line(k: str, adv: schema.Advisory, unexpressed: bool = False, fix_unexpressed: bool = False) -> str:
     p = adv.products[0]
     return {
         "level": f"Level is now {adv.level}.",
         "products": f"Affected: {p.name}{_words(p.affected, unexpressed)}." + (f" Fixed in {p.fixed}." if p.fixed else ""),
         "actions": _do(p.name, p.fixed) if p.fixed and adv.actions
-        else _do(p.name, None, stop=True) if adv.actions else "No action listed now.",
+        else _do(p.name, None, stop=True) if adv.actions
+        else _do(p.name, None, unexpressed=True) if fix_unexpressed  # 431b: the source's fix, per range
+        else "No action listed now.",
         "title": "",  # it changes with the level, whose line says so (faxq)
         "expires_at": "Expiry cleared." if adv.expires_at is None else "This advisory now expires.",
         "aliases": "Also known as: " + ", ".join(a for a in adv.aliases if public_id(a)) + ".",
@@ -677,8 +684,10 @@ def reply_post(prev: schema.Advisory, c, changes: dict, *, reason: str | None = 
     merged = apply_patch(prev, patch)
     _publishable(prev, merged, patch)
     body = [UNVERIFIED[0].upper() + UNVERIFIED[1:] + "."] if reason == "unverified" else []
-    body += [line for k in sorted(patch) if (line := _change_line(k, merged, range_unexpressed(c))
+    body += [line for k in sorted(patch) if (line := _change_line(k, merged, range_unexpressed(c), fix_unexpressed(c))
                                               or k == "title" and "level" not in patch and f"Now: {_headline_kind(merged)}.")]
+    if "products" in patch and "actions" not in patch and not merged.actions and getattr(c, "fix_per_range", False):
+        body.append(_do(merged.products[0].name, None, unexpressed=True))  # 431b: the fixes are the source's
     body.append(f"Source: {_primary(_sources(c.sources) or merged.sources)}")
     block = json.dumps(patch, ensure_ascii=False, separators=(",", ":"))  # one line (faxq)
     out = _inline("\n".join(body)) + f"\n\n```{schema.INFO_STRING}\n{block}\n```\n"
