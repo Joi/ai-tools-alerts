@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 — 2026-12-14
 
 The mirror page shows an alert the relay bot lowered at the level a reader gives it (ai-tools-alerts#0qbp). Mirror exporter only. No wire format, schema, manifest, ruleset or CLI change; a member needs nothing.
 
