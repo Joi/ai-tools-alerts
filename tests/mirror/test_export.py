@@ -1615,12 +1615,15 @@ def test_the_record_lives_beside_the_served_directory(lowered, tmp_path):
     result, text = _served_run(lowered, t0 + WAIT, 2)
     assert result["offers"] == "1 (reset)" and _row(text, "OpenSSH flaw")[0] == "critical"
     assert json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT}
-    outside = lowered.out.parent / "elsewhere.json"
-    outside.write_text("theirs")
+    outside = lowered.out.parent / "elsewhere.json"  # a valid, mature record bound to the served checkpoint
+    outside.write_text(json.dumps({"version": 1, "checkpoint": lowered.served().event["id"],
+                                   "offers": {lowered.ids[1]: t0 - WAIT}}))
+    theirs = outside.read_bytes()
     path.unlink()
     path.symlink_to(outside)  # a link planted at the record's place is never followed
-    result, _ = _served_run(lowered, t0 + WAIT + 60, 3)
-    assert result["offers"] == "1 (reset)" and outside.read_text() == "theirs"
+    result, text = _served_run(lowered, t0 + WAIT + 60, 3)
+    assert result["offers"] == "1 (reset)" and outside.read_bytes() == theirs
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
     assert not path.is_symlink() and json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT + 60}
     path.unlink()
     os.mkfifo(path)  # nor does a FIFO there hold the export
@@ -1842,3 +1845,48 @@ def test_a_copy_whose_lowering_no_checkpoint_lists_yet_keeps_the_row_up(lowered)
     _, text = _served_run(lowered, t0 + WAIT, 2, listed, [feed, low_f], [crit, low_c])
     level, li = _row(text, "Skewed")
     assert level == "critical" and "lowering to high published, not yet applied" in li
+
+
+def test_an_input_at_the_record_s_place_is_refused(lowered, tmp_path):
+    channels, manifest, out = lowered.env
+    state = em.default_offers_path(out)
+    state.write_bytes(manifest.read_bytes())  # the manifest kept where the record belongs
+    lowered.put(lowered.ids, 1, now=NOW - 60)
+    with pytest.raises(em.ExportError, match="is the record of lowerings or its lock"):
+        em.export(channels, state, out, rows_reader(lowered.rows), now=NOW, checkpoint_key=lowered.cert,
+                  inbox=lowered.inbox)
+    assert state.read_bytes() == manifest.read_bytes()
+    assert em.main(["--channels", str(channels), "--manifest", str(manifest), "--out", str(out),
+                    "--rows-from", str(state)]) == 1
+
+
+def test_an_entry_whose_root_the_bound_checkpoint_did_not_list_is_dropped(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, ids=[lowered.ids[1]])  # the reply only
+    em.default_offers_path(lowered.out).write_text(json.dumps(
+        {"version": 1, "checkpoint": lowered.served().event["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
+    _, text = _served_run(lowered, t0 + 60, 2)  # both listed for the first time
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+
+
+def test_the_record_carries_across_a_manifest_update(lowered):
+    """A new manifest (and its certificate for the same checkpoint key) does not restart the
+    wait: the lowering applies at its first 72 hours, as a reader's record does."""
+    channels, manifest, out = lowered.env
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    doc = json.loads(manifest.read_text())
+    content = json.loads(doc["content"])
+    content.update(version=2, issued_at="2026-11-05T08:01:00Z")
+    man2 = nostr.sign_event(ROOT_SEC, {"created_at": doc["created_at"] + 60, "kind": doc["kind"],
+                                       "tags": doc["tags"], "content": json.dumps(content)})
+    manifest.write_text(json.dumps(man2))
+    new = manifest_mod.load(manifest)
+    lowered.cert.write_text(json.dumps(cpt.build_cert(ROOT_SEC, new, CK_PUB, 1793865660, 1793865660 + 120 * 86400)))
+    lowered.man = new
+    result, text = _served_run(lowered, t0 + 3600, 2)
+    assert result["checkpoint"] == "published seq 2"
+    assert "reset" not in result["offers"] and _row(text, "OpenSSH flaw")[0] == "critical"
+    _, text = _served_run(lowered, t0 + WAIT, 3)
+    assert _row(text, "OpenSSH flaw")[0] == "high"
+

@@ -810,6 +810,15 @@ def load_offers(path) -> tuple[dict, str | None, str]:
     return dict(rec), bound, ""
 
 
+def _refuse_input_at_state(out, inputs) -> None:
+    """ExportError when an input of the export is the record or the lock beside ``out``
+    (links followed): the record is replaced in place, so it must never be an input."""
+    out = Path(out).resolve()
+    state = {os.path.realpath(out.parent / (out.name + suffix)) for suffix in (".offers.json", ".export.lock")}
+    if any(p is not None and os.path.realpath(p) in state for p in inputs):
+        raise ExportError("an input of the export is the record of lowerings or its lock beside --out")
+
+
 def _lock(out: Path):
     """Hold an exclusive lock beside the served directory for the whole export, so two
     exports of one mirror never read the same checkpoint and each publish past the other.
@@ -1080,6 +1089,9 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
     if not mirror_url.endswith("/"):
         mirror_url += "/"
     offers_path = default_offers_path(out)
+    _refuse_input_at_state(out, [channels_path, manifest_path, root_pub if root_pub is not None else ROOT_PUB,
+                                 checkpoint_key, catalog if catalog is not None else CATALOG_SPEC,
+                                 Path(inbox) / "checkpoint.json" if inbox is not None else None])
     lock = _lock(out)
     try:
         return _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, checkpoint_key, inbox,
@@ -1129,11 +1141,13 @@ def _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, c
         if bound != (published.event["id"] if published is not None else None) \
                 or not _vouched(published, cert_raw):
             record, offers_note = {}, "reset"
-        else:
-            record = {i: at for i, at in record.items() if i in published.events}
     if served is not None:
         union = {e["id"]: e for name in sorted(events) for e in events[name]}
-        record = pull.offers(_raw_threads(union, m, now), record, served.created_at, served.events)
+        raw = _raw_threads(union, m, now)
+        if record:  # carried over only where the bound checkpoint listed the reply and its root
+            root = {i: t.root_id for t in raw for i in (t.offered_by, t.narrowed_by) if i is not None}
+            record = {i: at for i, at in record.items() if i in published.events and root.get(i) in published.events}
+        record = pull.offers(raw, record, served.created_at, served.events)
     index, listed = index_doc(events, m, channels, now, mirror_url, since=_since(record, served, now))
 
     # Manifest first: a reader never sees a new poster's event before the
@@ -1200,6 +1214,7 @@ def main(argv=None) -> int:
 
     try:
         if args.rows_from:
+            _refuse_input_at_state(args.out, [args.rows_from])
             reader = file_reader(args.rows_from)
         else:
             prefix = shlex.split(args.psql_cmd) if args.psql_cmd else DEFAULT_PSQL
