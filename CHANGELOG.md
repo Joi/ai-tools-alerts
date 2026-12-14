@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.5 — 2026-12-14
 
 Cursor's advisories reach the poster's rules, and Gemini CLI's list one more repository (ai-tools-alerts#36r3). The scope file, the primary-source list and the ruleset change, so the ruleset is version 4: the rules of version 3, over the new scope file, with one reading rule added. No wire format, schema version, manifest or ledger change. A rollback is installing 0.8.4.
 
