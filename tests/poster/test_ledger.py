@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 
 from aitools_alerts.poster import compose, ledger, rules
 from aitools_alerts.poster.candidates import Candidate, Source
+from aitools_alerts.poster import recompute
 from aitools_alerts.poster.ledger import Ledger, LedgerError
 
 KEV = "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"
@@ -345,6 +346,10 @@ def test_a_level_change_is_counted_once_and_a_lowering_marks_the_thread(tmp_path
         led.record_reply("r1", dataclasses.replace(adv, level="high"), {"feed": "a3"}, now=T0 + 8 * DAY)
         e = led.thread("r1")
         assert e.changed == [T0 + 8 * DAY] and e.lowered is True  # the older time is past seven days; the mark stays
+        assert e.widest == "critical" and recompute.below_widest(dataclasses.replace(e, claim=None))
+        led.record_reply("r1", adv, {"feed": "a4"}, now=T0 + 9 * DAY)  # aqcf: raised back to its widest
+        e = led.thread("r1")
+        assert e.widest == "critical" and not recompute.below_widest(dataclasses.replace(e, claim=None))
         led.learn_floor("r1", "high")
         led.learn_floor("r1", "severe")  # not a level: ignored
         assert led.thread("r1").floor == "high" and [x.root_event_id for x in led.entries()] == ["r1"]
@@ -583,14 +588,15 @@ def test_a_malformed_split_is_refused(tmp_path):
         with Ledger(p):
             pass
 def test_a_thread_ends_once_and_a_recorded_raise_makes_it_an_ordinary_thread_again(tmp_path):
-    """65xv: ``end`` keeps the level a thread ended at, once, and only for a thread with a
-    standing claim; a lowering recorded later keeps the key, a raise removes it."""
+    """65xv: ``end`` keeps the level a thread ended at, once; a lowering recorded later
+    keeps the key, a raise removes it. aqcf: a thread with no standing claim ends too, and
+    a ledger that holds it loads."""
     import json
     p = tmp_path / "l.json"
     with Ledger(p) as led:
         led.record_root(adv_for(cand(), "high"), "e1", {"feed": "e1"}, scope="Claude Code", exploited=False, now=T0)
-        with pytest.raises(LedgerError):
-            led.end("e1", "high")  # no standing claim: nothing renews it, nothing ends it
+        led.record_root(adv_for(cand(id="CVE-2026-0002"), "high"), "e2", {"feed": "e2"}, scope="Claude Code", exploited=False, now=T0)
+        assert led.end("e2", "high").ended == "high" and "claim" not in json.loads(p.read_text())["entries"][1]
         led.set_claim("e1", "one", ["CVE-2026-0001"])
         with pytest.raises(LedgerError):
             led.end("e1", "none")
@@ -601,6 +607,8 @@ def test_a_thread_ends_once_and_a_recorded_raise_makes_it_an_ordinary_thread_aga
         led.record_reply("e1", adv_for(cand(), "critical"), {"feed": "r2"}, now=T0 + 2 * DAY)
         assert led.thread("e1").ended is None
         led.end("e1", "critical")
+    with Ledger(p) as led:  # aqcf: a ledger holding an ended thread with no claim loads
+        assert led.thread("e2").ended == "high" and led.thread("e2").claim is None
     data = json.loads(p.read_text())
     assert data["entries"][0]["ended"] == "critical"
     data["entries"][0]["ended"] = "none"

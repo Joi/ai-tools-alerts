@@ -809,17 +809,19 @@ def test_the_rollback_steps_name_every_key_an_older_poster_refuses(env):
     one(env, 27, BACK)  # the lowered thread is raised
     e = next(e for e in env.ledger()[0] if e["exploited"])
     assert {"lowered", "changed", "floor"} <= set(e) and len(e["changed"]) == 2
-    assert all(set(x) - {"lowered", "changed", "floor", "root_fixed", "claim", "root_ids"} <= OLD_ENTRY_KEYS for x in env.ledger()[0])
-    # 9kgk: root_fixed too (CHANGELOG)
+    assert all(set(x) - {"lowered", "changed", "floor", "root_fixed", "claim", "root_ids", "widest"} <= OLD_ENTRY_KEYS
+               for x in env.ledger()[0])
+    # 9kgk: root_fixed too (CHANGELOG); aqcf: widest, which 0.8.1 refuses as well (CHANGELOG)
 
 
-def test_the_openssh_thread_is_lowered_to_high_with_no_human(env):
+def test_the_openssh_thread_is_lowered_to_notice_with_no_human(env):
     """CVE-2026-123158, the one critical the service has sent, replayed from the live
     feed's root as the ledger holds it: critical, in both channels, written before the
     ledger kept a floor. CISA still lists it. Since scope version 6 OpenSSH is outside
-    the channel class, where a KEV entry supports a notice; what an old entry may have
-    rested on is a reading, which reaches high. So the recompute lowers it once, to
-    high, after a day of complete reads, and it stays there."""
+    the channel class, where a KEV entry supports a notice. What an old entry may have
+    rested on is a reading, and a reading of prose about an out product reaches notice
+    today (aqcf: the floor is held to the class's cap; before it, high). So the
+    recompute lowers it once, to notice, after a day of complete reads, and it stays."""
     live = json.loads((FIXTURES / "live-feed-2026-11-07-to-11.json").read_text())["events"]
     root = next(e for e in live if e["content"].startswith("CRITICAL: OpenSSH"))
     adv = schema.parse_post(root["content"])
@@ -830,10 +832,10 @@ def test_the_openssh_thread_is_lowered_to_high_with_no_human(env):
     assert "floor" not in entry(env)
     assert hours(env, 0, 23, (OPENSSH,)) == []
     relay = one(env, 24, (OPENSSH,))
-    assert levels(relay) == levels(relay, "critical") == [{"level": "high"}]
+    assert levels(relay) == levels(relay, "critical") == [{"level": "notice"}]
     assert [c[1] for c in replies(relay)] == ["c" * 64, root["id"]] and relay.ja == []
     e = entry(env)
-    assert e["level"] == "high" and e["lowered"] is True and e["advisory"]["level"] == "high"
+    assert e["level"] == "notice" and e["lowered"] is True and e["advisory"]["level"] == "notice"
     assert hours(env, 25, 25 + 9 * 24, (OPENSSH,)) == []
 
 

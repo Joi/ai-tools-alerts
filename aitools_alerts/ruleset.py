@@ -417,6 +417,15 @@ class Ruleset:
         cap = self._channel_if_cap if getattr(entry, "channel_if", None) else self._class_cap[class_of(entry)]
         return min(level, cap, key=self.rank)
 
+    def ceiling(self, product) -> str | None:
+        """The highest level a reading can give ``product`` by its scope class (``capped``):
+        for a former name, the highest of every scope product it stands for
+        (``stands_for``), so no one of them is held below what it could carry. None for
+        a name that stands for nothing (ai-tools-alerts#aqcf: the poster's floor)."""
+        names = self.stands_for(product)
+        caps = [self.capped(self.levels[-1], e) for e in self._index.values() if e.name in names]
+        return self.highest(*caps) if caps else None
+
     def class_level(self, cls: str, entry) -> str:
         """The level a live reading of ``cls`` gives the product of ``entry`` when no
         field condition applies (the KEV row: listed is all it states)."""

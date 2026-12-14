@@ -44,7 +44,8 @@ is raised only above the level it ended at: its sources still state that level, 
 that is no news.
 
 A level that rests on a reading of prose is never recomputed below it (the
-ledger's ``floor``), and ``notice`` is the lowest level. Below it there is one state,
+ledger's ``floor``, held to what the product's scope class can carry: ai-tools-alerts#aqcf),
+and ``notice`` is the lowest level. Below it there is one state,
 ``withdrawn`` (ai-tools-alerts#kk2q; spec/wire.md "A withdrawal"): every advisory
 reading counted states the withdrawal, nothing supports the product, no KEV entry
 lists a CVE of the thread and its prose floor is notice. It is reached as a lowering
@@ -233,15 +234,20 @@ def released(entry) -> set[str]:
     return out - {None, lookup_id(entry.advisory.get("id"))}
 
 
-def floor(entry, rs) -> str:
+def floor(entry, rs, scope=None) -> str:
     """The level the recompute never goes below: what readings of prose alone gave
     the thread, as the ledger recorded it when the thread was planned (``Entry.floor``).
     A reading never justifies a lowering. An entry written before the ledger kept it
     cannot say what its level rested on, so it is taken to rest on a reading as far as
-    a reading can reach: its own level, or ``reading_cap`` when that is lower."""
-    if entry.floor in _LEVELS:
-        return entry.floor
-    return min(entry.level, rs.reading_cap, key=rs.rank)
+    a reading can reach: its own level, or ``reading_cap`` when that is lower.
+
+    Held to what the thread's product can carry today (``scope``, the entry it is judged
+    under; ``Ruleset.ceiling``, ai-tools-alerts#aqcf): no reading of prose posts a
+    catalog product above notice, so a floor recorded, or taken, before the scope file
+    classed it so holds it there no longer."""
+    low = entry.floor if entry.floor in _LEVELS else min(entry.level, rs.reading_cap, key=rs.rank)
+    cap = rs.ceiling(scope.name) if scope is not None else None
+    return low if cap is None else min(low, cap, key=rs.rank)
 
 
 def lookup_id(i) -> str | None:
@@ -440,7 +446,7 @@ def withdrawal(counted) -> bool:
     return bool(said) and all(said)
 
 
-def leaving(entry, found: str, known: bool, counted, rs) -> str | None:
+def leaving(entry, found: str, known: bool, counted, rs, scope=None) -> str | None:
     """The level a withdrawn thread (``Entry.gone``) returns to on this read, or
     None while it stays withdrawn (kk2q). Its level reads as ``none``, so each way out
     is a raise and needs no wait: a read supports a level (``found``, as ``held`` gave
@@ -450,10 +456,15 @@ def leaving(entry, found: str, known: bool, counted, rs) -> str | None:
     it the thread stays, though another reading no longer does: the state is entered
     when all state it and left on this path when none does. An unknown read changes
     nothing."""
-    low = floor(entry, rs)
+    low = floor(entry, rs, scope)
     if found != ruleset.NONE or rs.rank(low) > rs.rank("notice"):
-        return rs.highest(found, low, "notice")
-    return "notice" if known and not any(_stated(counted)) else None
+        level = rs.highest(found, low, "notice")
+    else:
+        level = "notice" if known and not any(_stated(counted)) else None
+    # aqcf: on a reader the withdrawal is an offer; a reply below the widest level would
+    # replace it and show that level while it waits. Stay withdrawn: unconfirmed, the
+    # withdrawal reads as notice there, and a member whose check reads more shows it.
+    return None if level is not None and below_widest(entry, level) else level
 
 
 def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
@@ -465,7 +476,7 @@ def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
     found, known, _, _, stop = support(entry, scope, copy, rs, read)
     found = held(entry, scope, found, rs, stop, infer=not known)
     if entry.gone:
-        return leaving(entry, found, False, (), rs)
+        return leaving(entry, found, False, (), rs, scope)
     return found if _rises(entry, found, rs) else None
 
 
@@ -507,7 +518,7 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     found = held(entry, scope, found, rs, stop, infer=not known)
     if entry.gone:
         dwell.pop(root, None)
-        level = leaving(entry, found, known, counted, rs)
+        level = leaving(entry, found, known, counted, rs, scope)
         return ("raise", level) if level is not None else None
     if _rises(entry, found, rs):
         dwell.pop(root, None)
@@ -515,13 +526,16 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     seen = set(st["listed"].get(root, ()))
     if known and listed - seen:
         st["listed"][root] = sorted(seen | listed)
-    level = rs.highest(found, floor(entry, rs), "notice")
+    level = rs.highest(found, floor(entry, rs, scope), "notice")
     if off and found == ruleset.NONE and level == "notice":
         level = wire.WITHDRAWN  # below notice: the floor is notice and nothing holds the thread up
     elif rs.rank(level) >= rs.rank(entry.level):
         # What the copy lists holds the level, complete or not: evidence for the level needs
         # no completeness, and it ends a wait for a lower one.
         dwell.pop(root, None)
+        return None
+    if below_widest(entry):
+        dwell.pop(root, None)  # aqcf: a second lowering would show the widest level on readers
         return None
     if not known or (kev and gone - seen):
         # Unknown, or gone from the catalog without this state ever having seen it there
@@ -540,6 +554,24 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if rec["held"] >= DWELL and (not kev or version_of(version) > version_of(rec["version"])):
         return "due", level  # a later catalog than the one the wait began with still says so
     return None
+
+
+def below_widest(entry, level=None) -> bool:
+    """Whether a lowering of the thread to ``level`` (default: any) now would replace one
+    a reader may have applied, with nothing a member's check can settle: its root carries
+    no claim (so ``verify.claimed`` is false and the lowering waits for its 72 hours, or
+    for good where the check reads more) and the thread already stands below the highest
+    level it stated (``Entry.widest``; unknown on a thread lowered before the ledger kept
+    it, taken as critical). A reader shows a thread at its widest level while a lowering
+    waits, and a newer one replaces the one it had applied (``pull.standing``), so this
+    one would bring that higher level back for its wait. Such a thread stays where it is
+    (ai-tools-alerts#aqcf: the OpenSSH thread, critical lowered to high; #1qdg). A raise
+    to the widest level clears it on the reader, and here."""
+    if entry.claim is not None or entry.lowered is not True:
+        return False
+    widest = entry.widest if entry.widest in _LEVELS else "critical"
+    current = "notice" if entry.gone else entry.level
+    return _LEVELS.index(current) < _LEVELS.index(widest) and (level is None or level != widest)
 
 
 def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:
