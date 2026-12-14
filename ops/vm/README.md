@@ -102,7 +102,7 @@ The mirror exporter on the VM runs from a pinned commit of this repo, never a cl
 ./install-mirror.sh "${rel:?}"   # record cad8ddb368c26ceff4fada922e611b77625c89ab on the kata issue
 ```
 
-The installer's `<id>` is a timestamp, so the recorded sha is the only note of what is deployed. The exporter publishes `trust/root.pub` from the deployed copy as `https://buzz.ai-tools.md/alerts/root.pub`, beside `manifest.json`, so a reader can compare the root with GitHub's.
+The installer's `<id>` is a timestamp, so the recorded sha is the only note of what is deployed. From the release after v0.8.1 the exporter also keeps `alerts-mirror.offers.json` beside the served directory (never in it): the record of relay-bot lowerings its served checkpoints listed, which dates the 72 hours before the page applies one. Deleting it is safe: every pending lowering waits 72 hours again. Older releases ignore it, so a rollback leaves it in place. The exporter publishes `trust/root.pub` from the deployed copy as `https://buzz.ai-tools.md/alerts/root.pub`, beside `manifest.json`, so a reader can compare the root with GitHub's.
 
 ## The poster's ssh route: the checkpoint only
 
@@ -165,7 +165,7 @@ Checks, from the poster machine, after the install:
 
 - `printf '[]' | ssh <poster-alias> /home/<user>/bin/mirror-put checkpoint` prints `mirror-put: not one JSON event object` and exits 1: the guard, sudo and the script ran, and nothing was stored.
 - `ssh <poster-alias> /home/<user>/bin/mirror-put manifest` prints `refused: argument 2`: the guard allows the one word only.
-- After the poster's next run, the exporter's journal line ends `checkpoint=published seq <n>`, and the mirror serves `checkpoint-key.json` and `checkpoint.json`.
+- After the poster's next run, the exporter's journal line contains `checkpoint=published seq <n>` (from the release after v0.8.1 it also ends with `offers=<n>`), and the mirror serves `checkpoint-key.json` and `checkpoint.json`.
 
 What the poster's ssh key can do on the VM: replace `~/alerts-inbox/checkpoint.json` with other bytes. The exporter publishes those bytes only if the checkpoint key signed them.
 

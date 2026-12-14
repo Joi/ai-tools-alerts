@@ -50,6 +50,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -724,10 +725,11 @@ def _esc(s: str) -> str:
     return html.escape(_xml_safe(s), quote=True)
 
 
-def _threads(events: dict[str, dict], m, now: int) -> list:
+def _raw_threads(events: dict[str, dict], m, now: int) -> list:
     """The threads the CLI would build from these events under manifest m:
     the reader's whole-thread retention, then pull.advisories, over an
-    in-memory state (never loaded or saved)."""
+    in-memory state (never loaded or saved). Each as its events give it, before
+    ``pull.standing``."""
     # pull.advisories reads pull.effective_manifest, which prefers the
     # checkout's bundled trust/manifest.json when it is newer than m; the unit
     # passes that same file as --manifest, so both are one manifest.
@@ -735,8 +737,185 @@ def _threads(events: dict[str, dict], m, now: int) -> list:
     st = State(dir=Path("/nonexistent"), roots={TRUST_ROOT_PUBKEY: [m, kept]},
                manifest_root=TRUST_ROOT_PUBKEY)
     # clean() bound every event to its channel in --channels already
-    # c1g2: each thread as it stands now; a curator's hold that lapsed is not shown
-    return [pull.standing(t, now) for t in pull.threads_from(kept.values(), pull.effective_manifest(st))]
+    return pull.threads_from(kept.values(), pull.effective_manifest(st))
+
+
+def _threads(events: dict[str, dict], m, now: int, since=None) -> list:
+    """(thread as its events give it, the same thread as it stands now) for each of
+    ``_raw_threads``. c1g2: a curator's hold that lapsed is not shown. ``since``
+    (``_since``): the relay-bot lowerings and narrowings the served checkpoints have
+    listed, each already stood UNCHECKED_LOWERING_S or not (0qbp); None: none applies."""
+    return [(t, pull.standing(t, now, None, since)) for t in _raw_threads(events, m, now)]
+
+
+# ---------------------------------------------------------------- the record of served lowerings (0qbp)
+#
+# A reader applies a relay-bot lowering its own check cannot settle once checkpoints
+# UNCHECKED_LOWERING_S apart have listed it (pull.offers, pull.standing; tavj). The
+# page does the same with the checkpoints this exporter served: it keeps, outside the
+# served directory, the issue time of the first served checkpoint that listed each
+# standing lowering or narrowing, kept and dropped by pull.offers itself. Only signed
+# checkpoint times enter it: never a reply's own date, never this host's clock.
+
+OFFERS_VERSION = 1
+OFFERS_MAX_READ = 8 << 20
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def default_offers_path(out) -> Path:
+    """The record's one place: ``<out>.offers.json`` beside the served directory, never in
+    it, and never named by a caller, so it can be no input and no served file."""
+    out = Path(out).resolve()
+    return out.parent / (out.name + ".offers.json")
+
+
+def _open_regular(path: Path, flags: int) -> int:
+    """os.open without following a link and without blocking on a FIFO; OSError unless
+    the result is a regular file."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("not a regular file")
+    return fd
+
+
+def load_offers(path) -> tuple[dict, str | None, str]:
+    """(the record, the id of the served checkpoint it was last brought up to or None,
+    "" or "reset"). No file: an empty record. A file that cannot be read (a link, a FIFO,
+    anything but a regular file), is not the record, or holds any entry that is not a
+    reply id with an issue time (an integer, never a boolean, from 0 to 9999-12-31), is
+    read as empty ("reset"): every lowering then waits its 72 hours again, so the page
+    shows the higher level a while longer, never a lower one sooner."""
+    try:
+        fd = _open_regular(Path(path), os.O_RDONLY)
+    except FileNotFoundError:
+        return {}, None, ""
+    except OSError:
+        return {}, None, "reset"
+    with os.fdopen(fd, "rb") as f:
+        try:
+            raw = f.read(OFFERS_MAX_READ + 1)
+        except OSError:
+            return {}, None, "reset"
+    try:
+        doc = json.loads(raw.decode("utf-8")) if len(raw) <= OFFERS_MAX_READ else None
+    except (ValueError, RecursionError):
+        doc = None
+    ok = isinstance(doc, dict) and type(doc.get("version")) is int and doc["version"] == OFFERS_VERSION
+    rec, bound = (doc.get("offers"), doc.get("checkpoint")) if ok else (None, None)
+    if not isinstance(rec, dict) or not (isinstance(bound, str) and _HEX64.fullmatch(bound)) \
+            or not all(isinstance(k, str) and _HEX64.fullmatch(k) and type(v) is int and 0 <= v <= cpt.MAX_TIME
+                       for k, v in rec.items()):
+        return {}, None, "reset"
+    return dict(rec), bound, ""
+
+
+def _refuse_input_at_state(out, inputs) -> None:
+    """ExportError when an input of the export is the record or the lock beside ``out``
+    (links followed): the record is replaced in place, so it must never be an input."""
+    out = Path(out).resolve()
+    state = {os.path.realpath(out.parent / (out.name + suffix)) for suffix in (".offers.json", ".export.lock")}
+    if any(p is not None and os.path.realpath(p) in state for p in inputs):
+        raise ExportError("an input of the export is the record of lowerings or its lock beside --out")
+
+
+def _lock(out: Path):
+    """Hold an exclusive lock beside the served directory for the whole export, so two
+    exports of one mirror never read the same checkpoint and each publish past the other.
+    The lock file is never a link. Raises ExportError when another export holds it."""
+    import fcntl
+    out = Path(out).resolve()
+    try:
+        fd = _open_regular(out.parent / (out.name + ".export.lock"), os.O_RDWR | os.O_CREAT)
+    except OSError as e:
+        raise ExportError(f"the export lock cannot be opened ({e.__class__.__name__})") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise ExportError("another export of this mirror is running") from None
+    return fd
+
+
+def save_offers(path: Path, record: dict, bound: str) -> None:
+    """Write the record, bound to the served checkpoint ``bound``, atomically (temp file,
+    fsync, mode 0600, os.replace, which replaces a link at the path, never its target)."""
+    data = json.dumps({"version": OFFERS_VERSION, "checkpoint": bound, "offers": dict(sorted(record.items()))},
+                      indent=1).encode("utf-8") + b"\n"
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _since(record: dict, served, now: int) -> dict | None:
+    """What ``pull.standing`` reads as ``since``, for the page's clock ``now``: each reply
+    of the record that the served checkpoint lists, dated so that it has stood exactly
+    when the served checkpoint was issued UNCHECKED_LOWERING_S or more after the first
+    served checkpoint that listed it. The 72 hours are counted between signed checkpoint
+    times only; ``now`` places the answer where ``standing`` reads it. None (no served
+    checkpoint): nothing applies, as for a reader with none."""
+    if served is None:
+        return None
+    wait = pull.UNCHECKED_LOWERING_S
+    return {i: now - wait if served.created_at - at >= wait else now
+            for i, at in record.items() if i in served.events}
+
+
+def _served(published_now, published, cert_raw, m, now: int):
+    """The checkpoint whose clock and list count for the 72 hours: the candidate this run
+    publishes (``published_now``), else the one already in --out when it verifies under
+    the certificate this run serves and was issued for manifest ``m``. A checkpoint kept
+    only as the ordering floor (another key's, or one with no valid certificate) is no
+    evidence. None: no checkpoint counts."""
+    if published_now is not None:
+        return published_now
+    if not _vouched(published, cert_raw) or cpt.checkpoint_problem(published, m, now) is not None:
+        return None
+    return published
+
+
+def _vouched(published, cert_raw) -> bool:
+    """The checkpoint is signed by the key the certificate this run serves names."""
+    if published is None or cert_raw is None:
+        return False
+    try:
+        return cpt.verify_checkpoint(published, cpt.load_cert(cert_raw))
+    except cpt.CheckpointError:
+        return False
+
+
+def _unapplied(raw, st) -> str | None:
+    """The level a relay-bot lowering (or withdrawal) published on this thread would bring it
+    to, while it is not applied: ``st.waiting``, or, for one no served checkpoint has listed
+    yet, the level it offers. None when none is pending or a curator governs the thread."""
+    if st.waiting is not None:
+        return st.waiting
+    low = pull.unchecked_level(raw)
+    if raw.offered_by is None or low in (None, pull.NONE) or st.curated or st.retracted:
+        return None
+    return low if pull._RANK.get(st.adv.level, 0) > pull._RANK.get(low, 0) else None
+
+
+def _pending_note(raw, st) -> str:
+    """The row's note for a relay-bot lowering or withdrawal published and not yet applied,
+    whether or not a served checkpoint lists it yet."""
+    low = _unapplied(raw, st)
+    if low is None:
+        return ""
+    if raw.offered == pull.WITHDRAWN:
+        return "withdrawal published, not yet applied"
+    return f"lowering to {low} published, not yet applied"
 
 
 def _source(adv) -> tuple[str, bool]:
@@ -757,7 +936,7 @@ INDEX_STYLE = (
 
 
 def index_doc(events: dict[str, list[dict]], m, channels: dict, now: int,
-              mirror_url: str) -> tuple[bytes, int]:
+              mirror_url: str, since=None) -> tuple[bytes, int]:
     """The static page at the mirror's root: what this is, the latest
     advisories as the CLI reads them (synthetic tests left off), and how to
     subscribe. No scripts; every posted string is escaped. One <section> per
@@ -766,37 +945,58 @@ def index_doc(events: dict[str, list[dict]], m, channels: dict, now: int,
     Threads are built from both channels together, as the CLI pulls them: a
     curator reply in one channel amends or retracts a root in the other.
     Every accepted event takes part in the threads, as in the CLI; only a
-    root dated past 9999-12-31, which has no date to print, is left off."""
+    root dated past 9999-12-31, which has no date to print, is left off.
+
+    ``since`` (``_since``): a relay-bot lowering the served checkpoints have listed
+    UNCHECKED_LOWERING_S apart is applied, as a reader applies it; one listed for less
+    keeps the published level and its row says the lowering is published, not yet
+    applied (0qbp)."""
     generated_at = _iso(now)
     union = {e["id"]: e for name in sorted(events) for e in events[name]}
     created = {eid: e["created_at"] for eid, e in union.items()}
-    threads = [t for t in _threads(union, m, now) if not schema.is_synthetic(t.adv.id)
-               and created[t.root_id] <= schema.MAX_TIMESTAMP]
+    pairs = [(raw, t) for raw, t in _threads(union, m, now, since) if not schema.is_synthetic(t.adv.id)
+             and created[t.root_id] <= schema.MAX_TIMESTAMP]
     # 6e20: a critical's feed root and its critical-channel copy are one advisory, one row:
     # the copy changed last (a curator amends one), Retracted if either is, the first date.
+    # The product is read before standing, so a narrowing applied to one copy and not yet
+    # to the other does not split the row (0qbp).
     groups: dict[tuple, list] = {}
-    for t in threads:
-        groups.setdefault((t.adv.id.casefold(), t.adv.products[0].name if t.adv.products else ""), []).append(t)
+    for raw, t in pairs:
+        key = pull._level_standing(raw, now, None, since).adv  # holds resolved, no narrowing applied
+        groups.setdefault((t.adv.id.casefold(), key.products[0].name if key.products else ""),
+                          []).append((raw, t))
     rows_of = []
     for g in groups.values():
-        t = max(g, key=lambda t: (t.updated_at, created[t.root_id], t.root_id))
-        rows_of.append((t, any(x.retracted for x in g), min(created[x.root_id] for x in g)))
+        raw, t = max(g, key=lambda p: (p[1].updated_at, created[p[1].root_id], p[1].root_id))
+        # 0qbp: the relay bot lowers each copy with its own reply, and the two can mature
+        # apart: while a copy's lowering still waits, the row stays at that copy's level
+        # with its note, never below it
+        # A curator's word on the representative (a hold in force, or its own post) stands.
+        rank = pull._RANK.get
+        waiting = [(r, x, _unapplied(r, x)) for r, x in g]
+        waiting = [w for w in waiting if w[2] is not None and rank(w[1].adv.level, 0) >= rank(t.adv.level, 0)]
+        if waiting and not t.curated:
+            raw, top, low = max(waiting, key=lambda w: rank(w[1].adv.level, 0))
+            t = replace(t, adv=replace(t.adv, level=top.adv.level), waiting=low)
+        note = _pending_note(raw, t)
+        rows_of.append((t, any(x.retracted for _, x in g), min(created[x.root_id] for _, x in g), note))
     rows_of.sort(key=lambda r: (r[2], r[0].root_id), reverse=True)
     rows_of = rows_of[:INDEX_LIMIT]
 
     rows = []
-    for t, retracted, first in rows_of:
+    for t, retracted, first, pending in rows_of:
         adv = t.adv
         expired = adv.expires_at is not None and adv.expires_at < now  # a curator's expiry, by this host's clock (the CLI judges it by the checkpoint); a relay-bot's is not read
         title = ("Retracted: " if retracted else "Expired: " if expired else "") + adv.title
         url, primary = _source(adv)
         date = _iso(first)[:10]
         note = "" if primary else " (not a primary source)"
+        pending = f" · {_esc(pending)}" if pending else ""
         rows.append(
             f'<li><span class="level level-{_esc(adv.level)}">{_esc(adv.level)}</span> '
             f"{_esc(title)}<br>"
             f'<span class="meta"><time datetime="{date}">{date}</time> · '
-            f'<a href="{_esc(url)}">{_esc(url)}</a>{note}</span></li>')
+            f'<a href="{_esc(url)}">{_esc(url)}</a>{note}{pending}</span></li>')
     listing = "<ol>\n" + "\n".join(rows) + "\n</ol>" if rows else "<p>No advisories yet.</p>"
     atom = mirror_url + "feed.atom"
     atom_ja = mirror_url + ATOM_JA["file"]
@@ -888,6 +1088,20 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
         raise ExportError("--mirror-url must be an https URL with a host")
     if not mirror_url.endswith("/"):
         mirror_url += "/"
+    offers_path = default_offers_path(out)
+    _refuse_input_at_state(out, [channels_path, manifest_path, root_pub if root_pub is not None else ROOT_PUB,
+                                 checkpoint_key, catalog if catalog is not None else CATALOG_SPEC,
+                                 Path(inbox) / "checkpoint.json" if inbox is not None else None])
+    lock = _lock(out)
+    try:
+        return _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, checkpoint_key, inbox,
+                       catalog, offers_path, started)
+    finally:
+        os.close(lock)
+
+
+def _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, checkpoint_key, inbox, catalog,
+            offers_path, started) -> dict:
     now = int(now if now is not None else datetime.now(timezone.utc).timestamp())
     # generated_at never goes back: it is what the next run measures a published
     # event's date against (published_ids), so after a clock set back it must
@@ -914,7 +1128,27 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
         counts[name]["capped"] = capped[name]
     atom, entries = atom_doc(events["feed"], m, generated_at, mirror_url)
     atom_ja, _ = atom_doc(events["feed"], m, generated_at, mirror_url, lang="ja")
-    index, listed = index_doc(events, m, channels, now, mirror_url)
+    # 0qbp: the checkpoint readers hold after this run, and the record of lowerings it lists
+    served = _served(cand if cand_raw is not None else None, published, cert_raw, m, now)
+    record, bound, offers_note = load_offers(offers_path)
+    loaded = dict(record)
+    # The record carries over only from the checkpoint it was brought up to, only while the
+    # served certificate still vouches for that checkpoint (not after a key rotation), and only
+    # for replies that checkpoint listed: a served checkpoint the record never saw, or one the
+    # certificate does not vouch for, starts every wait again. Judged only when a checkpoint
+    # counts this run; without one the record is left as it is.
+    if served is not None and record:
+        if bound != (published.event["id"] if published is not None else None) \
+                or not _vouched(published, cert_raw):
+            record, offers_note = {}, "reset"
+    if served is not None:
+        union = {e["id"]: e for name in sorted(events) for e in events[name]}
+        raw = _raw_threads(union, m, now)
+        if record:  # carried over only where the bound checkpoint listed the reply and its root
+            root = {i: t.root_id for t in raw for i in (t.offered_by, t.narrowed_by) if i is not None}
+            record = {i: at for i, at in record.items() if i in published.events and root.get(i) in published.events}
+        record = pull.offers(raw, record, served.created_at, served.events)
+    index, listed = index_doc(events, m, channels, now, mirror_url, since=_since(record, served, now))
 
     # Manifest first: a reader never sees a new poster's event before the
     # manifest naming them. The page, then the feed's Atom, go last.
@@ -933,6 +1167,11 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
     files.append((ATOM_JA["file"], atom_ja))
     for fname, data in files:
         write_atomic(out, fname, data)
+    if served is not None and (record, served.event["id"]) != (loaded, bound):
+        try:  # a run that changes nothing writes nothing
+            save_offers(offers_path, record, served.event["id"])
+        except OSError:
+            offers_note = "unsaved"  # the next run finds the record bound to an older checkpoint
     # Last, and on its own: nothing above waits for it or depends on it (q03f).
     try:
         cat = export_catalog(catalog if catalog is not None else CATALOG_SPEC, channels, m, out, reader, now,
@@ -940,7 +1179,7 @@ def export(channels_path, manifest_path, out, reader, mirror_url=DEFAULT_MIRROR_
     except _CatalogTimeout:  # the alarm fired as the step was disarming it
         cat = f"skipped:the catalog took more than {CATALOG_RUN_BUDGET}s"
     return {"channels": counts, "atom_entries": entries, "index_advisories": listed, "checkpoint": cp_note,
-            "catalog": cat}
+            "catalog": cat, "offers": f"{len(record)}" + (f" ({offers_note})" if offers_note else "")}
 
 
 def summary_line(result: dict) -> str:
@@ -951,7 +1190,8 @@ def summary_line(result: dict) -> str:
     return ("export_mirror: " + "; ".join(parts) + f"; atom entries={result['atom_entries']}"
             f"; index advisories={result['index_advisories']}"
             + (f"; checkpoint={result['checkpoint']}" if result.get("checkpoint", "none") != "none" else "")
-            + (f"; catalog={result['catalog']}" if result.get("catalog", "off") != "off" else ""))
+            + (f"; catalog={result['catalog']}" if result.get("catalog", "off") != "off" else "")
+            + (f"; offers={result['offers']}" if "offers" in result else ""))
 
 
 def main(argv=None) -> int:
@@ -974,6 +1214,7 @@ def main(argv=None) -> int:
 
     try:
         if args.rows_from:
+            _refuse_input_at_state(args.out, [args.rows_from])
             reader = file_reader(args.rows_from)
         else:
             prefix = shlex.split(args.psql_cmd) if args.psql_cmd else DEFAULT_PSQL

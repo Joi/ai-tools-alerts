@@ -1490,3 +1490,403 @@ def test_catalog_psql_timeout_kills_the_process(monkeypatch):
     read = em.psql_reader([sys.executable, "-c", "import time; time.sleep(30)"])
     with pytest.raises(em.ExportError, match="timed out"):
         read("catalog", CAT_ID, limit=5)
+
+
+# ------------------------------- a relay-bot lowering on the page, as a reader applies it (ai-tools-alerts#0qbp)
+
+WAIT = pull.UNCHECKED_LOWERING_S
+
+
+def _bot_patch(**fields):
+    return f"Update.\n\n```{schema.INFO_STRING}\n{json.dumps(fields)}\n```\n"
+
+
+def _row(text, title):
+    [li] = [li for li in re.findall(r"<li>.*?</li>", text, re.S) if title in li]
+    return re.match(r'<li><span class="level level-([a-z]+)">', li).group(1), li
+
+
+@pytest.fixture
+def lowered(trust):
+    """A relay-bot root at critical and the relay bot's lowering of it to high."""
+    root = ev(BOT_SEC, _adv_post("OpenSSH flaw", "AITA-TEST-0201", "critical"), 1793865600)
+    low = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", root["id"], "", "root")])
+    trust.rows, trust.ids = [root, low], [root["id"], low["id"]]
+    return trust
+
+
+def _served_run(t, at, seq, ids=None, rows=None, critical=(), **kw):
+    """The poster's checkpoint issued at ``at``, then an export a minute later."""
+    t.put(t.ids if ids is None else ids, seq, now=at)
+    result = t.run(t.rows if rows is None else rows, critical, now=at + 60, **kw)
+    return result, page(t.env)
+
+
+def test_a_relay_bot_lowering_shows_as_pending_until_72_hours_of_served_checkpoints(lowered):
+    t0 = NOW - 60
+    result, text = _served_run(lowered, t0, 1)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "critical" and "lowering to high published, not yet applied" in li
+    assert result["offers"] == "1" and "; offers=1" in em.summary_line(result)
+    _, text = _served_run(lowered, t0 + WAIT - 1, 2)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li
+    _, text = _served_run(lowered, t0 + WAIT, 3)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "high" and "not yet applied" not in li
+    record = json.loads(em.default_offers_path(lowered.out).read_text())
+    assert record == {"version": 1, "checkpoint": lowered.served().event["id"], "offers": {lowered.ids[1]: t0}}
+
+
+def test_the_wait_is_counted_between_served_checkpoints_never_by_a_date_or_this_clock(lowered):
+    old = ev(BOT_SEC, _bot_patch(level="high"), 1793865600 - 30 * 86400,
+             tags=[("e", lowered.rows[0]["id"], "", "root")])  # the reply's own date is a month back
+    rows, ids = [lowered.rows[0], old], [lowered.rows[0]["id"], old["id"]]
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, ids, rows)
+    # the exporter's clock 72 hours on, the same served checkpoint: still pending
+    lowered.run(rows, now=t0 + WAIT + 3600)
+    level, li = _row(page(lowered.env), "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li
+    _, text = _served_run(lowered, t0 + WAIT, 2, ids, rows)
+    assert _row(text, "OpenSSH flaw")[0] == "high"
+
+
+def test_a_lowering_a_checkpoint_stops_listing_starts_again(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    _served_run(lowered, t0 + 3600, 2, ids=[lowered.ids[0]])  # the reply is not listed
+    assert json.loads(em.default_offers_path(lowered.out).read_text())["offers"] == {}
+    _served_run(lowered, t0 + 7200, 3)
+    _, text = _served_run(lowered, t0 + WAIT + 3600, 4)
+    assert _row(text, "OpenSSH flaw")[0] == "critical"  # 72 hours from t0 + 7200, not from t0
+    _, text = _served_run(lowered, t0 + 7200 + WAIT, 5)
+    assert _row(text, "OpenSSH flaw")[0] == "high"
+
+
+def test_a_withdrawal_shows_pending_then_notice_and_is_never_hidden(lowered):
+    root = lowered.rows[0]
+    gone = ev(BOT_SEC, _bot_patch(level="withdrawn"), 1793865650, tags=[("e", root["id"], "", "root")])
+    rows, ids = [root, gone], [root["id"], gone["id"]]
+    t0 = NOW - 60
+    _, text = _served_run(lowered, t0, 1, ids, rows)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "critical" and "withdrawal published, not yet applied" in li
+    _, text = _served_run(lowered, t0 + 10 * WAIT, 2, ids, rows)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "notice" and "not yet applied" not in li and "Retracted" not in li
+
+
+def test_a_narrowing_is_recorded_and_applied_without_a_note_or_a_second_row(lowered):
+    adv = schema.asdict(schema.parse_post(advisory_post("Two tools", "x")))
+    two = [dict(adv["products"][0]), dict(adv["products"][0], name="Other Tool")]
+    adv.update(id="AITA-TEST-0202", title="Two tools", level="critical", products=two)
+    content = f"Two tools\n\n```{schema.INFO_STRING}\n{json.dumps(adv)}\n```\n"
+    feed_root = ev(BOT_SEC, content, 1793865600)
+    copy = ev(BOT_SEC, content, 1793865601, ch="critical")
+    # the narrowed list drops the first product, so the copy's first product name changes
+    narrow = ev(BOT_SEC, _bot_patch(products=two[1:]), 1793865650, tags=[("e", feed_root["id"], "", "root")])
+    ids = [feed_root["id"], copy["id"], narrow["id"]]
+    t0 = NOW - 60
+    _, text = _served_run(lowered, t0, 1, ids, [feed_root, narrow], [copy])
+    assert json.loads(em.default_offers_path(lowered.out).read_text())["offers"] == {narrow["id"]: t0}
+    assert len([li for li in re.findall(r"<li>.*?</li>", text) if "Two tools" in li]) == 1
+    def products(at):
+        record = json.loads(em.default_offers_path(lowered.out).read_text())["offers"]
+        union = {e["id"]: e for e in (feed_root, narrow, copy)}
+        since = em._since(record, lowered.served(), at + 60)
+        [(_, t)] = [p for p in em._threads(union, lowered.man, at + 60, since) if p[0].root_id == feed_root["id"]]
+        return [p.name for p in t.adv.products]
+    _, text = _served_run(lowered, t0 + WAIT - 1, 2, ids, [feed_root, narrow], [copy])
+    assert products(t0 + WAIT - 1) == ["Example Tool", "Other Tool"]
+    _, text = _served_run(lowered, t0 + WAIT, 3, ids, [feed_root, narrow], [copy])
+    assert products(t0 + WAIT) == ["Other Tool"]
+    [li] = [li for li in re.findall(r"<li>.*?</li>", text) if "Two tools" in li]
+    assert "critical" in li and "not yet applied" not in li
+
+
+def test_the_record_lives_beside_the_served_directory(lowered, tmp_path):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    path = em.default_offers_path(lowered.out)
+    assert path.parent == lowered.out.parent and path.exists() and path.stat().st_mode & 0o777 == 0o600
+    assert not [p for p in lowered.out.iterdir() if "offers" in p.name]
+    path.write_text("{not json")
+    result, text = _served_run(lowered, t0 + WAIT, 2)
+    assert result["offers"] == "1 (reset)" and _row(text, "OpenSSH flaw")[0] == "critical"
+    assert json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT}
+    outside = lowered.out.parent / "elsewhere.json"  # a valid, mature record bound to the served checkpoint
+    outside.write_text(json.dumps({"version": 1, "checkpoint": lowered.served().event["id"],
+                                   "offers": {lowered.ids[1]: t0 - WAIT}}))
+    theirs = outside.read_bytes()
+    path.unlink()
+    path.symlink_to(outside)  # a link planted at the record's place is never followed
+    result, text = _served_run(lowered, t0 + WAIT + 60, 3)
+    assert result["offers"] == "1 (reset)" and outside.read_bytes() == theirs
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+    assert not path.is_symlink() and json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + WAIT + 60}
+    path.unlink()
+    os.mkfifo(path)  # nor does a FIFO there hold the export
+    result, _ = _served_run(lowered, t0 + WAIT + 120, 4)
+    assert result["offers"] == "1 (reset)" and path.is_file()
+
+@pytest.mark.parametrize("bad", [-1, True, 253402300800, 1.5, "1793865600"])
+def test_a_record_with_an_impossible_time_is_reset(lowered, bad):
+    _served_run(lowered, NOW - 60, 1)
+    path = em.default_offers_path(lowered.out)
+    doc = json.loads(path.read_text())
+    doc["offers"][lowered.ids[1]] = bad
+    path.write_text(json.dumps(doc))
+    result, text = _served_run(lowered, NOW - 60 + WAIT, 2)
+    assert result["offers"] == "1 (reset)" and _row(text, "OpenSSH flaw")[0] == "critical"
+
+
+def test_a_record_that_missed_a_served_checkpoint_is_reset(lowered, monkeypatch):
+    """A checkpoint that stopped listing the reply was published but the record was not
+    saved (a failed write, or a run stopped between the two): the next run must not carry
+    the old time past it."""
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    real = em.save_offers
+    monkeypatch.setattr(em, "save_offers", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    result, _ = _served_run(lowered, t0 + WAIT - 3600, 2, ids=[lowered.ids[0]])  # the reply is not listed
+    assert result["offers"] == "0 (unsaved)" and lowered.served().seq == 2
+    monkeypatch.setattr(em, "save_offers", real)
+    result, text = _served_run(lowered, t0 + WAIT, 3)
+    level, li = _row(text, "OpenSSH flaw")
+    assert result["offers"] == "1 (reset)" and level == "critical" and "not yet applied" in li
+    assert json.loads(em.default_offers_path(lowered.out).read_text())["offers"] == {lowered.ids[1]: t0 + WAIT}
+
+
+def test_a_held_back_candidate_does_not_count(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    unsent = ev(BOT_SEC, "not stored yet", 1793865700)
+    result, text = _served_run(lowered, t0 + WAIT, 2, ids=lowered.ids + [unsent["id"]])
+    assert result["checkpoint"].startswith("kept seq 1") and lowered.served().seq == 1
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li  # judged by seq 1, issued at t0
+    assert json.loads(em.default_offers_path(lowered.out).read_text())["offers"] == {lowered.ids[1]: t0}
+
+
+def test_a_checkpoint_that_lists_the_reply_but_not_its_root_starts_nothing(lowered):
+    result, text = _served_run(lowered, NOW - 60, 1, ids=[lowered.ids[1]])
+    level, li = _row(text, "OpenSSH flaw")
+    assert result["offers"] == "0" and level == "critical" and "not yet applied" in li
+
+
+def test_a_checkpoint_without_a_valid_certificate_is_no_evidence(lowered):
+    """A published checkpoint kept only as the ordering floor (another key's, as after a
+    key rotation) or one whose certificate no longer loads does not date the 72 hours,
+    even with a record bound to it."""
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    path = em.default_offers_path(lowered.out)
+
+    def bind_old_record(cp_ev):
+        path.write_text(json.dumps({"version": 1, "checkpoint": cp_ev["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
+    (lowered.inbox / "checkpoint.json").unlink()
+    lowered.run(lowered.rows, now=t0 + 60)
+    bind_old_record(json.loads((lowered.out / "checkpoint.json").read_text()))
+    lowered.run(lowered.rows, now=t0 + 120)  # certified: the old entry has stood
+    assert _row(page(lowered.env), "OpenSSH flaw")[0] == "high"
+    other_sec, _ = nostr.keygen()  # a valid signature by a key no certificate names
+    other = cpt.build_checkpoint(other_sec, lowered.man, 2, lowered.ids, t0 + 100)
+    (lowered.out / "checkpoint.json").write_text(json.dumps(other))
+    bind_old_record(other)
+    result = lowered.run(lowered.rows, now=t0 + 180)
+    level, li = _row(page(lowered.env), "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li and result["offers"] == "1"  # left as it is
+    _served_run(lowered, t0 + 200, 3)
+    bind_old_record(lowered.served().event)
+    lowered.cert.write_text("{")
+    lowered.run(lowered.rows, now=t0 + 300)
+    assert _row(page(lowered.env), "OpenSSH flaw")[0] == "critical"
+
+
+def test_the_two_copies_of_a_critical_go_down_together(lowered):
+    post = _adv_post("Both channels", "AITA-TEST-0203", "critical")
+    feed, crit = ev(BOT_SEC, post, 1793865601), ev(BOT_SEC, post, 1793865600, ch="critical")
+    low_f = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", feed["id"], "", "root")])
+    low_c = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", crit["id"], "", "root")], ch="critical")
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, [feed["id"], crit["id"], low_f["id"]], [feed, low_f], [crit])
+    later = [feed["id"], crit["id"], low_f["id"], low_c["id"]]
+    _served_run(lowered, t0 + 36000, 2, later, [feed, low_f], [crit, low_c])
+    _, text = _served_run(lowered, t0 + WAIT, 3, later, [feed, low_f], [crit, low_c])
+    level, li = _row(text, "Both channels")  # the feed copy's lowering has matured, the copy's has not
+    assert level == "critical" and "lowering to high published, not yet applied" in li
+    _, text = _served_run(lowered, t0 + 36000 + WAIT, 4, later, [feed, low_f], [crit, low_c])
+    level, li = _row(text, "Both channels")
+    assert level == "high" and "not yet applied" not in li
+
+
+def test_no_record_is_written_when_the_export_refuses_or_has_no_checkpoint(lowered):
+    path = em.default_offers_path(lowered.out)
+    lowered.put(lowered.ids, 1, now=NOW - 60)
+    with pytest.raises(em.ExportError):
+        lowered.run(lowered.rows, mirror_url="http://insecure.example/")
+    assert not path.exists()
+    result = run_export(lowered.env, rows_reader(lowered.rows), now=NOW + 10 * WAIT)  # no checkpoint key
+    level, li = _row(page(lowered.env), "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li and not path.exists()
+    assert result["offers"] == "0"
+
+
+def test_a_curator_s_hold_on_the_row_outranks_a_waiting_copy(lowered):
+    post = _adv_post("Held", "AITA-TEST-0204", "critical")
+    feed, crit = ev(BOT_SEC, post, 1793865601), ev(BOT_SEC, post, 1793865600, ch="critical")
+    low_c = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", crit["id"], "", "root")], ch="critical")
+    held = ev(CUR_SEC, "level: notice", 1793865660, tags=[("e", feed["id"], "", "root")])
+    _, text = _served_run(lowered, NOW - 60, 1, [feed["id"], crit["id"], low_c["id"], held["id"]],
+                          [feed, held], [crit, low_c])
+    level, li = _row(text, "Held")
+    assert level == "notice" and "not yet applied" not in li  # the curator's copy changed last, as in 6e20
+
+
+def test_a_second_export_waits_for_none(lowered, tmp_path):
+    fd = em._lock(lowered.out)
+    try:
+        lowered.put(lowered.ids, 1, now=NOW - 60)
+        with pytest.raises(em.ExportError, match="another export"):
+            lowered.run(lowered.rows)
+        assert not (lowered.out / "index.html").exists()
+    finally:
+        os.close(fd)
+    lowered.run(lowered.rows)
+    assert (lowered.out / "index.html").exists()
+    lock = lowered.out.parent / (lowered.out.name + ".export.lock")
+    lock.unlink()
+    lock.symlink_to(lowered.out / "manifest.json")  # a link at the lock's place: refused, nothing written
+    before = (lowered.out / "manifest.json").read_bytes()
+    with pytest.raises(em.ExportError, match="lock cannot be opened"):
+        lowered.run(lowered.rows)
+    assert (lowered.out / "manifest.json").read_bytes() == before
+
+
+def test_without_a_checkpoint_key_the_record_is_kept_and_nothing_applies(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    path = em.default_offers_path(lowered.out)
+    served = lowered.served().event["id"]
+    path.write_text(json.dumps({"version": 1, "checkpoint": served, "offers": {lowered.ids[1]: t0 - WAIT}}))
+    before = path.read_bytes()
+    result = run_export(lowered.env, rows_reader(lowered.rows), now=t0 + 60)  # no --checkpoint-key
+    level, li = _row(page(lowered.env), "OpenSSH flaw")
+    assert level == "critical" and "not yet applied" in li and path.read_bytes() == before
+
+
+def test_the_record_is_written_after_the_served_files_and_only_when_it_changes(lowered, monkeypatch):
+    seen = []
+    real = os.replace
+    monkeypatch.setattr(em.os, "replace", lambda s, d: (seen.append(Path(d).name), real(s, d)))
+    _served_run(lowered, NOW - 60, 1)
+    name = em.default_offers_path(lowered.out).name
+    assert seen[-1] == name and seen.index("feed.ja.atom") < seen.index(name)
+    seen.clear()
+    lowered.run(lowered.rows, now=NOW + 60)  # the same served checkpoint, the same record
+    assert name not in seen and "index.html" in seen
+
+
+def test_a_record_bound_to_a_checkpoint_no_longer_vouched_for_is_reset(lowered):
+    """After a key rotation the checkpoint in --out is the old key's: a record bound to it
+    starts again rather than lend its old times to the first new checkpoint."""
+    t0 = NOW - 60
+    other_sec, _ = nostr.keygen()
+    old = cpt.build_checkpoint(other_sec, lowered.man, 1, lowered.ids, t0)
+    (lowered.out / "checkpoint.json").write_text(json.dumps(old))
+    em.default_offers_path(lowered.out).write_text(
+        json.dumps({"version": 1, "checkpoint": old["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
+    result, text = _served_run(lowered, t0 + 60, 2)
+    assert result["checkpoint"] == "published seq 2" and result["offers"] == "1 (reset)"
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+
+
+def test_a_published_checkpoint_dated_ahead_is_no_evidence(lowered):
+    """Signed by the certified key and bound to the record, but issued past the clock skew
+    a checkpoint may have: it lends no time."""
+    t0 = NOW - 60
+    ahead = cpt.build_checkpoint(CK_SEC, lowered.man, 5, lowered.ids, t0 + 2 * cpt.MAX_AHEAD_S)
+    (lowered.out / "checkpoint.json").write_text(json.dumps(ahead))
+    em.default_offers_path(lowered.out).write_text(
+        json.dumps({"version": 1, "checkpoint": ahead["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
+    lowered.run(lowered.rows, now=t0)  # no candidate in the inbox
+    assert _row(page(lowered.env), "OpenSSH flaw")[0] == "critical"
+
+
+def test_an_entry_the_bound_checkpoint_did_not_list_is_dropped(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, ids=[lowered.ids[0]])  # the root only
+    path = em.default_offers_path(lowered.out)
+    path.write_text(json.dumps({"version": 1, "checkpoint": lowered.served().event["id"],
+                                "offers": {lowered.ids[1]: t0 - WAIT}}))
+    result, text = _served_run(lowered, t0 + 60, 2)
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+    assert json.loads(path.read_text())["offers"] == {lowered.ids[1]: t0 + 60}
+
+
+@pytest.mark.parametrize("doc", [{"version": True}, {"version": 1.0}, {"version": 1, "checkpoint": None}])
+def test_a_record_of_another_shape_is_reset(lowered, doc):
+    _served_run(lowered, NOW - 60, 1)
+    path = em.default_offers_path(lowered.out)
+    full = {"version": 1, "checkpoint": lowered.served().event["id"], "offers": {lowered.ids[1]: NOW - 60}}
+    path.write_text(json.dumps({**full, **doc}))
+    assert em.load_offers(path) == ({}, None, "reset")
+
+
+def test_a_copy_whose_lowering_no_checkpoint_lists_yet_keeps_the_row_up(lowered):
+    post = _adv_post("Skewed", "AITA-TEST-0205", "critical")
+    feed, crit = ev(BOT_SEC, post, 1793865601), ev(BOT_SEC, post, 1793865600, ch="critical")
+    low_f = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", feed["id"], "", "root")])
+    low_c = ev(BOT_SEC, _bot_patch(level="high"), 1793865640, tags=[("e", crit["id"], "", "root")], ch="critical")
+    t0 = NOW - 60
+    listed = [feed["id"], crit["id"], low_f["id"]]  # the copy's reply is exported but not yet listed
+    _served_run(lowered, t0, 1, listed, [feed, low_f], [crit, low_c])
+    _, text = _served_run(lowered, t0 + WAIT, 2, listed, [feed, low_f], [crit, low_c])
+    level, li = _row(text, "Skewed")
+    assert level == "critical" and "lowering to high published, not yet applied" in li
+
+
+def test_an_input_at_the_record_s_place_is_refused(lowered, tmp_path):
+    channels, manifest, out = lowered.env
+    state = em.default_offers_path(out)
+    state.write_bytes(manifest.read_bytes())  # the manifest kept where the record belongs
+    lowered.put(lowered.ids, 1, now=NOW - 60)
+    with pytest.raises(em.ExportError, match="is the record of lowerings or its lock"):
+        em.export(channels, state, out, rows_reader(lowered.rows), now=NOW, checkpoint_key=lowered.cert,
+                  inbox=lowered.inbox)
+    assert state.read_bytes() == manifest.read_bytes()
+    assert em.main(["--channels", str(channels), "--manifest", str(manifest), "--out", str(out),
+                    "--rows-from", str(state)]) == 1
+
+
+def test_an_entry_whose_root_the_bound_checkpoint_did_not_list_is_dropped(lowered):
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1, ids=[lowered.ids[1]])  # the reply only
+    em.default_offers_path(lowered.out).write_text(json.dumps(
+        {"version": 1, "checkpoint": lowered.served().event["id"], "offers": {lowered.ids[1]: t0 - WAIT}}))
+    _, text = _served_run(lowered, t0 + 60, 2)  # both listed for the first time
+    assert _row(text, "OpenSSH flaw")[0] == "critical"
+
+
+def test_the_record_carries_across_a_manifest_update(lowered):
+    """A new manifest (and its certificate for the same checkpoint key) does not restart the
+    wait: the lowering applies at its first 72 hours, as a reader's record does."""
+    channels, manifest, out = lowered.env
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    doc = json.loads(manifest.read_text())
+    content = json.loads(doc["content"])
+    content.update(version=2, issued_at="2026-11-05T08:01:00Z")
+    man2 = nostr.sign_event(ROOT_SEC, {"created_at": doc["created_at"] + 60, "kind": doc["kind"],
+                                       "tags": doc["tags"], "content": json.dumps(content)})
+    manifest.write_text(json.dumps(man2))
+    new = manifest_mod.load(manifest)
+    lowered.cert.write_text(json.dumps(cpt.build_cert(ROOT_SEC, new, CK_PUB, 1793865660, 1793865660 + 120 * 86400)))
+    lowered.man = new
+    result, text = _served_run(lowered, t0 + 3600, 2)
+    assert result["checkpoint"] == "published seq 2"
+    assert "reset" not in result["offers"] and _row(text, "OpenSSH flaw")[0] == "critical"
+    _, text = _served_run(lowered, t0 + WAIT, 3)
+    assert _row(text, "OpenSSH flaw")[0] == "high"
+

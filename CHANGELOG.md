@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.2 — 2026-12-14
+
+The mirror page shows an alert the relay bot lowered at the level a reader gives it (ai-tools-alerts#0qbp). Mirror exporter only. No wire format, schema, manifest, ruleset or CLI change; a member needs nothing.
+
+What was wrong. The page built each thread with no record of when a relay-bot lowering was first listed, so the 72 hours a reader waits before applying a lowering it cannot check never started. The relay bot lowered CVE-2026-123158 (OpenSSH) from critical to high on 2026-11-25; readers show high, and the page still showed critical on 2026-12-14.
+
+What changed.
+
+- The exporter keeps a record, beside the served directory and never in it, of the issue time of the first served checkpoint that listed each relay-bot lowering, narrowing or withdrawal still standing, kept and dropped by the reader's own rule (`pull.offers`). Only the checkpoint the run publishes, or the one already published when it verifies under the served certificate, counts. The record is `<out>.offers.json` beside the served directory, a place no option changes; a link or anything but a regular file there is read as no record and replaced (a directory there cannot be replaced: every run then says `(unsaved)`). An export whose input is that file or the lock is refused. It is bound to the checkpoint it was last brought up to: a record that missed a served checkpoint (a failed write, a stopped run), or whose checkpoint the served certificate no longer vouches for, starts again, and only replies that checkpoint listed carry over. An export holds `<out>.export.lock` beside the served directory, so two exports of one mirror never run at once.
+- A lowering applies on the page once served checkpoints 72 hours apart have listed it, never by the reply's own date or the exporter's clock. Until then, and while no served checkpoint lists it yet, the row shows the published level and `lowering to <level> published, not yet applied`; a withdrawal reads `withdrawal published, not yet applied` and then shows notice, never hidden. A narrowing changes nothing the page shows. While one copy of a critical still waits, its row stays at that copy's level, unless a curator's word governs the row.
+- The summary line ends with `offers=<n>`, with `(reset)` or `(unsaved)` when the record started again or could not be written.
+- The Atom feeds are unchanged: an entry keeps the text its root was posted with, which may name the old level.
+
+After the first deploy the record starts empty, so a lowering published before it shows its note for 72 hours of served checkpoints.
+
 ## 0.8.1 — 2026-12-09
 
 The poster reads a collector record larger than 16 MiB again, and it now tells an operator when it cannot read one (ai-tools-alerts#55r9). Poster only. No wire format, schema, manifest, ruleset, scope file, ledger or journal change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. A rollback is installing 0.8.0 after removing `alert_command` from the poster's config; the new file beside the ledger can stay.
