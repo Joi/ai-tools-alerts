@@ -1,13 +1,13 @@
 # Run: aqcf-floor-cap-and-unclaimed-end
 Instruction: start at medium. Task: ai-tools-alerts#aqcf — nine threads stand at high for good on sources that give notice. Brief: TASK-ai-tools-alerts#aqcf.md in the worktree root; issue body is the spec (points a-d, Acceptance). Unmanaged repo: PR + self-merge after gate and independent review; then release/rollout per 55r9 recipe; then 1qdg as its own branch.
-Stage: plan-review
+Stage: done (merged, released v0.8.3, installed; lowerings and ends pending under watchers)
 Rung: medium (start-floor medium: FC=2, BR1 REV2 NOV1 INT1 FC2 = 7, hard-trigger none, lens none; the brief floors it at medium too)
 Spec: docs/superpowers/specs/2026-12-14-aqcf-floor-cap-and-unclaimed-end-design.md   Plan: docs/superpowers/plans/2026-12-14-aqcf-floor-cap-and-unclaimed-end.md
 Agency project: —
 Kata: ai-tools-alerts#aqcf
 Review model: FRESHEYES_GPT_MODEL=gpt-6.3-astra (brief: this repo decides what a security alert tells its members)
 Last reviewed: spec d13e82f5ca21136f909acbd587b7d27457333e97 · plan 336ac6a4bc514b505c849d46a911b9d9d4ad7d37
-Pre-handoff review: —
+Pre-handoff review: not applicable (unmanaged repo); whole-branch review 54fae0ad, delta fresheyes --since 54fae0ad to 534480f; released head 388c1b028f81932f09d5c0bd27ed19353cd0b0fd
 
 ## Scorecards
 Pass 1 [spec]: 9B/7S/1C/0R · fixed -/- · velocity = (—→17, escalation no)   (fresheyes gpt-6.3-astra high, 20261214-153058-3a08a8; every B fixed, S fixed or rebutted, dispositions at the end of the spec)
@@ -22,11 +22,15 @@ Delta dispositions (no further pass, ruling 41e2). B fixed: a raise could never 
 Plan dispositions. B fixed: ledger test (already rewritten in f872fc3), fixture (test_floor_cap has its own sdk_thread, floor omitted not null), composition-failure path tested (lapsing guard), rollout evidence paths and catalog-not-in-checkpoint (plan + spec), state paths (<ledger>.recompute.json; ledger reply ids as the durable record), release commit (version bump, signed tag, pin PR), rollback order (migrate under lock before reinstalling v0.8.1). B rebutted: the signer test asserting checkpoint contents: this change only decides what the poster passes as `suppress`; the signer's own filtering is unchanged and has its own tests (test_signer), and the fake relay does not publish to a mirror, so asserting `PutRelay` events would test the fixture. S fixed: recorded floor survives (asserted, and channel scope gives high), negative cases assert the read and no wait (unbound: support known False), `raised` tested with a withdrawn catalog thread, wire.md withdrawal "When"/"Leaving" amended (in 34ba674), close-out per thread with observed vs predicted, catalog timing. S rebutted in part: raise-after-end for an unclaimed thread: Ledger.record_reply drops `ended` on any raise regardless of claim (test_ledger covers it), and only a root's claim enrols (`_stand(enrol=True)`), unchanged; withdrawn/reconciled-same-run skips are one-line guards shared with the claimed path. Added instead: an already-notice thread ends silently. C fixed: ledger comments; spec's mixed-class note. C rebutted: `e = self.led.end(...)` is already the code.
 
 ## Chunks
-- [ ] a: floor held to the product's class (Ruleset.ceiling, recompute.floor, main learn_floor)
-- [ ] b: a thread with no claim ends by age and steps down (Run._renew, Ledger.end, ledger validation)
-- [ ] docs: spec/wire.md, CHANGELOG
+- [x] a: floor held to the product's class (Ruleset.ceiling, recompute.floor, main learn_floor)
+- [x] b: a thread with no claim ends by age and steps down (Run._renew, Ledger.end, ledger validation)
+- [x] docs: spec/wire.md, CHANGELOG
 
 ## Notes
 - Deviation, recorded: the tests and code of both chunks were written test-first while the spec review ran, before the plan existed; the spec's BLOCKER fixes then changed chunk b (one step to notice) and dropped the learn_floor change. The plan was written anyway and reviewed before the code review. Execution ran inline, not through Agency (the chunks are two small edits each; recorded as a deviation from the skill's execution policy).
 - Spec review decisions: one step to notice for an unclaimed thread (reader shows widest level while a second lowering waits: pull.py offer replacement); cap applied at use, Entry.floor unchanged as a record.
 - Prior work: kata search "repository advisory" -> 92pz (point d), 19tb, 759h; "floor class cap unclaimed end" -> none. 1qdg is the sibling (threads for out-class and no-entry products), second deliverable of this session.
+- Landed: PR #95 (merge 9bb6f7a), release commit 388c1b0, tag v0.8.3 (signed, verified). Pin PR #96 (merge ab14650). Gate on the released head: 4292 passed. Evidence line: review: fresheyes --since pass=2 blocker=11 substantive=5 fixed=12 rebutted=4 oid=388c1b028f81932f09d5c0bd27ed19353cd0b0fd.
+- Rollout: installed on the poster host 2026-12-14 09:39Z; scheduled runs at 10:20Z and 11:20Z on 0.8.3 were clean (failed=0 unknown=0). Waits to notice started for CVE-2026-115563, CVE-2026-111768, CVE-2026-125350 (Chromium) and CVE-2026-95839 (containerd; the spec had not predicted a wait for it). v0.8.5 (36r3, another session) replaced 0.8.3 at 11:21Z and contains this change.
+- Pending, with watchers on the poster host: the six MCP SDK lowerings (anchor ai-tools-alerts#v9av, from 2026-12-15 12:00Z); the three age ends from 2027-02-05 (anchor ai-tools-alerts#5wdz).
+- Follow-ups: ai-tools-alerts#8v45 (fix-joining after reader retention), ai-tools-alerts#1qdg (sibling, next).
