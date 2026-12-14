@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+Nine alerts posted from 2026-11-07 to 11-11 stood at high for good, though their sources give notice (ai-tools-alerts#aqcf). Poster only. No wire format, schema, manifest, ruleset or scope file change, so the trust root, the ruleset pin and the checkpoint key certificate stay as they are. A member needs nothing from this release. The ledger gains one state an earlier poster refuses (below), so a rollback after 2027-02-05 needs one edit first.
+
+What was wrong. Two rules of the poster held them there. A thread's floor, the level a reading of prose gave it and below which the recompute never lowers it, was not held to what the product can carry today: the MCP TypeScript and Python SDKs became catalog products on 2026-11-24, which no rule posts above notice, and their threads' floors still said high. And a thread whose root carries no claim (every thread posted before 2026-11-26) was never ended: the poster skipped it, and a reader keeps such a thread at its level until its retention drops it, 400 days after its newest event.
+
+What changed.
+
+- The floor is held to the highest level the thread's product can carry by its scope class (`Ruleset.ceiling`): notice for a catalog or out product, `channel_if_cap` (high) for one with `channel_if`, critical for a channel product; for a former name, the highest of the products it stands for. Nothing else in a lowering changes: every source read whole, 24 hours held, seven quiet days, the breaker. Six of the nine threads (CVE-2026-104850, -111767, -111768, GHSA-f897-62hf-6gxq, CVE-2026-59951, -115563), whose vendor advisories state notice, fall to notice by the scheduled runs, and so do the OpenSSH and Chromium threads (CVE-2026-123158, CVE-2026-125350), out products that KEV lists. When that many fall due within a day the breaker holds them and lets two a run through after seven days. Each SDK thread lowered gets a new catalog root at notice, as any level change does; the OpenSSH and Chromium threads leave the catalog's snapshot, and their earlier catalog roots stay (ai-tools-alerts#1qdg). A catalog thread with a recorded floor above notice can now also enter the state `withdrawn` when its advisory is withdrawn.
+- A thread whose root carries no claim now ends at the age an enrolled one does, 90 days after its last level change, and is then lowered once, to notice, by a level-only reply with no claim: `Level is now notice. This alert is N days old and is no longer renewed.` One step, not one a level: a reader shows a thread at its widest level while a lowering waits, and such a thread never decays. It is still never renewed. A reader applies the step as a lowering its check cannot settle: after checkpoints 72 hours apart have listed it, and not while the member's own read finds the source supporting more. The first such threads end on 2027-02-05.
+- The ledger accepts `ended` on a thread with no claim. 0.8.1 refuses such a ledger, so a rollback after 2027-02-05 reinstalls the 0.8.1 executable over the live state (never an older copy of the state) and first removes `ended` from every entry that has no `claim`, keeping the values: without it such a thread can be raised again to the level it ended at.
+
+Of the nine, three are not decided by any read. CVE-2026-111770's advisory names the TypeScript SDK's version 2 package `@modelcontextprotocol/server`, which the scope file does not bind; CVE-2026-109527 and CVE-2026-111760 (git) are repository advisories only, which the poster does not read yet (ai-tools-alerts#92pz). Each ends by age and is lowered to notice, the first two on 2027-02-05 and git on 2027-02-09.
+
 ## 0.8.2 — 2026-12-14
 
 The mirror page shows an alert the relay bot lowered at the level a reader gives it (ai-tools-alerts#0qbp). Mirror exporter only. No wire format, schema, manifest, ruleset or CLI change; a member needs nothing.
