@@ -112,11 +112,11 @@ Fetch origin and its tags, rebase on origin/main, read the newest tag and take t
 free patch version (another session may have taken one today). Set it in
 `pyproject.toml` and `aitools_alerts/__init__.py`, rename the CHANGELOG's `Unreleased`
 heading to `<version> — <date>`, and run the gate again on that commit. The README's
-pinned tag and commit stay at v0.8.1 until the pin pull request.
+pinned tag and commit stay at v0.8.2 until the pin pull request.
 
 ## Rollback
 
-Order matters: v0.8.1's `Ledger` validates the ledger as soon as it takes the lock, so
+Order matters: v0.8.2's `Ledger` validates the ledger as soon as it takes the lock, so
 it cannot itself remove the key it refuses.
 
 1. Stop the poster's schedule (its LaunchAgent), so no run holds the lock.
@@ -124,16 +124,16 @@ it cannot itself remove the key it refuses.
    `<ledger>.lock`, as `Ledger` takes it), write `<ledger>.aqcf-ended.json`
    (`{root_event_id: ended}` for every entry with `ended` and no `claim`), then remove
    those keys and write the ledger atomically. Before 2027-02-05 the set is empty.
-   In the same write remove `widest` from every entry (0.8.1 refuses an unknown key),
+   In the same write remove `widest` from every entry (0.8.2 refuses an unknown key),
    saving it in the same file. And for every entry in the state `withdrawn`, compute
-   0.8.1's floor (`floor` if recorded, else the lower of `level` and the ruleset's
+   0.8.2's floor (`floor` if recorded, else the lower of `level` and the ruleset's
    `reading_cap`); where it is above `Ruleset.ceiling` of the product, save whether
-   `floor` was present and its value, and write `floor` as the ceiling: 0.8.1 reads the
+   `floor` was present and its value, and write `floor` as the ceiling: 0.8.2 reads the
    floor uncapped, and its `leaving` would raise such a thread back to that floor while
    its advisory is still withdrawn.
-3. Reinstall the v0.8.1 executable from the tool backup made at install. Never restore
+3. Reinstall the v0.8.2 executable from the tool backup made at install. Never restore
    the state directory from a backup (spec).
-4. Check that v0.8.1 loads the ledger (`aitools-alerts-poster pending`), restart the
+4. Check that v0.8.2 loads the ledger (`aitools-alerts-poster pending`), restart the
    schedule, read the next run's summary line.
 5. Say in the rollback's comment which threads lost `ended` and may be raised again.
 

@@ -246,13 +246,13 @@ roots today (the poster's catalog state, read 2026-12-14). So:
   ledger, the send journal, the sent-event record and the checkpoint obligations move
   together, and an older copy would disown events already signed); with this release
   still installed, under the ledger lock, save every `ended` of an entry with no `claim`
-  beside the ledger, keyed by root, and remove the key (v0.8.1 refuses such an entry,
+  beside the ledger, keyed by root, and remove the key (v0.8.2 refuses such an entry,
   and validates the ledger as it takes the lock, so it cannot remove it itself); then
-  reinstall the v0.8.1 executable from the tool backup, check it loads the ledger,
+  reinstall the v0.8.2 executable from the tool backup, check it loads the ledger,
   restart the schedule and read the next run's summary line. Before 2027-02-05 no such
   entry exists. The plan gives the steps.
 - Removing `ended` also removes the rule that an ended thread is raised only above the
-  level it ended at: under v0.8.1 a thread ended at high and lowered to notice can be
+  level it ended at: under v0.8.2 a thread ended at high and lowered to notice can be
   raised back to high by a source that still states high. That is a member-visible
   re-escalation, and the reason to keep the saved values for a reinstall.
 - A lowering that went out cannot be recalled; a raise is still possible from any read
