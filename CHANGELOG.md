@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.7 — 2026-12-20
+
+Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
 
 A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.6.
 
@@ -57,7 +59,7 @@ What changed.
 
 A downgrade. A reader of 0.8.6 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
 
-Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
+Left by this part and closed by the second, below: a `pull` that accepted a checkpoint omitting a lowering reply left that reply's first time in the record until a command that shows alerts ran (ai-tools-alerts#nrwt). In 0.8.7 `pull` ends that wait itself.
 
 A level a relay-bot lowering reached stays applied while a second, lower lowering waits or is refused (ai-tools-alerts#z3bp, the second part; the first was ai-tools-alerts#ha3b). Reader, mirror page and one step of the signer. No wire format, schema version, ruleset, manifest, ledger or state file change. A rollback is installing 0.8.6.
 
