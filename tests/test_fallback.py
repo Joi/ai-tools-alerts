@@ -248,3 +248,24 @@ def test_the_core_of_a_thread_takes_a_withdrawal_a_reader_keeps_and_no_obsolete_
     assert kept.lows == whole.lows == (("notice", ids(w, n)),)  # a reader of the core builds the same waits
     up = mirror.reply(mirror.bot_sec, root, mirror.patch_text(level="critical"), created_at=AT + 20)
     assert _core(mirror, root) == {root["id"], n["id"], up["id"]}  # the withdrawal changes nothing any more
+
+
+def test_only_the_withdrawal_that_counts_joins_the_core(mirror):
+    root = bot_root(mirror)
+    w0 = withdraw(mirror, root)
+    up = mirror.reply(mirror.bot_sec, root, mirror.patch_text(level="critical"), created_at=AT + 5)
+    w1 = withdraw(mirror, root, AT + 10)
+    n = lower(mirror, root, "notice", AT + 20)
+    assert _core(mirror, root) == {root["id"], up["id"], w1["id"], n["id"]} and w0["id"] not in _core(mirror, root)
+
+
+# ---------------------------------------------------------------- the questions kept as evidence
+
+def test_a_withdrawal_and_a_notice_keep_each_other_s_question_and_a_level_above_keeps_its_own(mirror):
+    root = bot_root(mirror)
+    lower(mirror, root, "high")
+    assert cli._above(thread(mirror)) == []
+    withdraw(mirror, root, AT + 10)
+    assert cli._above(thread(mirror)) == ["notice", "high"]  # the notice it is read as, and the level above
+    lower(mirror, root, "notice", AT + 20)
+    assert cli._above(thread(mirror)) == ["high", GONE]  # what was read against the withdrawal still counts

@@ -662,7 +662,7 @@ def test_a_thread_under_a_repository_path_key_shows_on_every_released_reader(tmp
     assert mine[str(now)][SLASH][0] == "high"  # the lowering is an offer: nothing has checked it yet
 
 
-@pytest.mark.parametrize("tag", RELEASED + ID_READERS)
+@pytest.mark.parametrize("tag", RELEASED + ID_READERS + ("v0.7.0", "v0.8.5", "v0.8.6"))
 def test_a_thread_lowered_twice_shows_no_lower_on_a_released_reader(tmp_path, tag):
     """z3bp: a second, lower relay-bot lowering. This reader keeps the level a lowering
     reached while the lower one waits; no released reader shows less than it does. Nothing
