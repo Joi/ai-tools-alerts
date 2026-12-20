@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.6 — 2026-12-20
 
 A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
 
