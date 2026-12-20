@@ -1228,17 +1228,21 @@ class Run:
     def _first_repos(self, c, scope, i) -> tuple:
         """m50q: the repositories admission asks for id ``i``, which the candidate's page
         confirmed: the product's, when ``i`` is the candidate's own id, the first id of
-        the post it would make; none otherwise. Beside a CVE first id neither side reads
-        a repository (ai-tools-alerts#92pz), and a reading that could not count must not
-        stand in for the database's, whose later answer the candidate is admitted again for."""
-        return self._repos(scope.name) if i == recompute.lookup_id(c.id) else ()
+        the post it would make, or (ai-tools-alerts#92pz) a GHSA id beside a candidate
+        whose own id is a CVE; none otherwise. Whether the reading counts is ``_tied``'s
+        to say, by the post's aliases, and one that does not ends no retry (``admit``)."""
+        first = recompute.lookup_id(c.id)
+        beside = ruleset.source_of(first) == "kev" and ruleset.source_of(i) == "ghsa"
+        return self._repos(scope.name) if i == first or beside else ()
 
     def _thread_read(self, e, lane):
-        """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id, and
-        no other, is read from the vendor's repository where the database has no entry,
-        as a member's check reads it (19tb): by the name the thread was posted under."""
-        first, repos = recompute.lookup_id(e.advisory.get("id")), self._repos(e.scope)
-        return lambda i: self.api.read(i, lane, repos if i == first else ())
+        """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id is read
+        from the vendor's repository where the database has no entry, as a member's check
+        reads it (19tb), by the name the thread was posted under; 92pz: so are the GHSA
+        aliases of a CVE first id. Which ids is ``verify.repo_asks``'s rule, the member's own."""
+        repos = self._repos(e.scope)
+        asks = verify.repo_asks(recompute.lookup_id(e.advisory.get("id")), recompute.published_aliases(e), repos)
+        return lambda i: self.api.read(i, lane, repos if i in asks else ())
 
     def admit(self, c, scope, ev=None):
         """c as an authoritative source states it, or None (h340). The candidate is a
@@ -1285,7 +1289,13 @@ class Run:
         # the database has no entry for the id its page confirmed (``_tied`` then keeps such a
         # reading only for the first id of the post, the one a member's check asks a repository for).
         a = self._admitted(c, scope, ev, lambda i: self._admit_read(i, self._first_repos(c, scope, i)))
-        if ev.structured and ev.ghsa and not any(r[0] == "ghsa" for r in a.readings) and not self.is_synthetic(c):
+        # 92pz: a vendor's repository entry that ties nothing to the post's first id (it
+        # names no CVE, or another) is no reading the level counts, and ends no retry: the
+        # database may come to hold the advisory. A database reading ends it, tied or not.
+        got = [json.loads(r[1]).get("ghsa_id") for r in a.readings if r[0] == "ghsa"]
+        counts = got and not (all(self.api.absent(i) for i in got)
+                              and not any(r[0] == "ghsa" for r in self._tied(a, None, scope).readings))
+        if ev.structured and ev.ghsa and not counts and not self.is_synthetic(c):
             # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
             # candidate goes on as its other evidence rates it, and is admitted again each
             # run for RETRY_DAYS from first sight: a held notice whose fields support more
@@ -1420,28 +1430,37 @@ class Run:
         read is the database's."""
         return self.api.read(i, "admit", repos)
 
-    def _tied(self, c, entry=None):
+    def _tied(self, c, entry=None, scope=None):
         """c with only the ``ghsa`` readings the source ties to the first id of its
         post (``sources.tied``, from this run's reads): its thread's published id when
         it has one (``entry``), else its own. ``ledger.merge`` unions the readings of
         candidates that share an id or a fixed release, and a later sighting of one
         member alone arrives under that member's id; a member's check reads the
         thread's first id and ignores an advisory that id's source does not name. So
-        does the level (3qyq)."""
+        does the level (3qyq). ``scope``: the product the post is for; without it, and
+        without a thread, no repository entry is read for an alias."""
         first = recompute.lookup_id(entry.advisory.get("id") if entry is not None else c.id)
         aliases = recompute.published_aliases(entry) if entry is not None else \
             [x for x in map(recompute.lookup_id, c.aliases) if x is not None]
         # m50q: a reading from a vendor's repository (the database had no entry this run) counts
-        # only as the first id's own: a member's check reads every other id from the database.
+        # only for an id a member's check asks a repository for (``verify.repo_asks``): the
+        # first id's own and, 92pz, a GHSA alias of a CVE first id. Every other id it reads
+        # from the database.
+        name = entry.scope if entry is not None else scope.name if scope is not None else None
+        repos = self._repos(name) if name is not None else ()
+        asks = verify.repo_asks(first, aliases, repos)
+
+        def read(i):
+            return self._admit_read(i, repos if i in asks and i != first else ())
         keep = tuple(r for r in c.readings if r[0] != "ghsa" or (
-            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), self._admit_read, aliases)
-            and (i == first or not self.api.absent(i))))
+            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), read, aliases)
+            and (i == first or i in asks or not self.api.absent(i))))
         return c if keep == tuple(c.readings) else replace(c, readings=keep)
 
     def _rate(self, c, scope, entry):
         """(the candidate, its level, the reason) against its thread; ``entry`` is None
         for a new one."""
-        c = self._tied(c, entry)  # 3qyq: only readings the source ties to the post's first id
+        c = self._tied(c, entry, scope)  # 3qyq: only readings the source ties to the post's first id
         if c.fix_per_range and entry is not None and not _per_range_ok(entry):
             c = replace(c, fix_per_range=False)  # 431b: this thread keeps one fix, so it is rated with it
         if entry is not None and entry.joined:
@@ -1545,15 +1564,15 @@ class Run:
         if got is None:
             return scope, None, False
         joined, e = got
-        if not self._judged(c) or self._louder(c, scope, e):
+        if not self._judged(c, scope) or self._louder(c, scope, e):
             return scope, None, False
         return joined, e, True
 
-    def _judged(self, c) -> bool:
+    def _judged(self, c, scope) -> bool:
         """btqg: c's own advisory reading is in hand this run, or c has no GHSA id to read.
         Without it (a read failed, a share spent) what c alone supports is unknown."""
         return not any(i.casefold().startswith("ghsa-") for i in (c.id, *c.aliases)) \
-            or any(r[0] == "ghsa" for r in self._tied(c).readings)
+            or any(r[0] == "ghsa" for r in self._tied(c, None, scope).readings)
 
     def _leaves(self, c, scope, e) -> bool:
         """btqg: a joined advisory sighted again leaves thread e when it is exploited where e
@@ -1568,7 +1587,7 @@ class Run:
             a, b = versions.parse(mine), versions.parse(theirs)
             if a is None or b is None or a > b:
                 return True
-        return self._judged(c) and self._louder(c, scope, e)
+        return self._judged(c, scope) and self._louder(c, scope, e)
 
     def _louder(self, c, scope, e) -> bool:
         """btqg: c alone rates above thread e, or is exploited where e is not. A thread's
@@ -3033,8 +3052,8 @@ class Run:
         names it again. Each run reads the first id of at most RENOTICE of them, in a
         lane of its own, and posts a root for one whose reading now gives more than
         notice for its product. Eligible (``_listed``): a notice a digest marker names
-        and nothing else of the run or the journal does, GHSA first, of a product whose
-        fields can give more, news when first seen (0dvh), past the six hours a new high
+        and nothing else of the run or the journal does, GHSA first (or, 92pz, a CVE with
+        one GHSA alias a repository is asked for), of a product whose fields can give more, news when first seen (0dvh), past the six hours a new high
         waits, inside a notice's life. The eligible keys, sorted, are a ring this run
         enters at the hour's place and reads two of, so in as many hourly runs as there
         are notices each is read twice, once first and once second: none is always
@@ -3074,19 +3093,29 @@ class Run:
                 and not any(f"{scope.name}|{k}" in self.sighted for k in keys))
 
     def _listed(self, key, adv, seen, born, life):
-        """ark8: (scope, block, first id as the API is asked for it) when the inventory's
+        """ark8: (scope, block, the id the API is asked for) when the inventory's
         notice under ``key`` may be rated again (``renotice``), else None. ``seen``: its
         first sight, when the inventory kept one; the block's ``posted_at`` stands in,
         which is never earlier, so a notice composed more than AGE_LIMIT after its
-        publication counts as old. ``born``: its publication date."""
+        publication counts as old. ``born``: its publication date.
+
+        The id asked for is the notice's first id when that is a GHSA id. For a CVE
+        first id (ai-tools-alerts#92pz) it is the one GHSA alias a member's check asks
+        a repository for (``verify.repo_asks``); with none or several the notice is left."""
         i, first = adv["id"], recompute.lookup_id(adv["id"])
-        if adv["level"] != "notice" or first is None or not first.startswith("GHSA-") \
+        if adv["level"] != "notice" or first is None or ruleset.source_of(first) not in ("ghsa", "kev") \
                 or not candidates.BOT_ID.fullmatch(i) or not recompute.publishable(i):
             return None
         scope = next((s for s in rules._default_index().values() if s.name == adv["products"][0]["name"]), None)
         if scope is None or key != catalog.key(scope.name, i) \
                 or not (rules._class(scope) == "channel" or getattr(scope, "channel_if", None)):
             return None
+        if ruleset.source_of(first) == "kev":
+            asks = verify.repo_asks(first, [x for a in adv["aliases"] if (x := recompute.lookup_id(a)) is not None],
+                                    self._repos(scope.name))
+            if len(asks) != 1:
+                return None
+            first = asks[0]
         posted = adv["posted_at"]
         when = min(seen, posted) if type(seen) is int else posted
         if type(born) is not int or when - born > AGE_LIMIT or self.now - when < HOLD_SECONDS \
@@ -3097,13 +3126,19 @@ class Run:
         return scope, adv, first
 
     def _renotice(self, scope, adv, first) -> None:
-        """ark8: read one listed notice's first id and post its root when the fields give
-        more than notice. Every step that does not hold ends the work with nothing
-        written; the notice comes round again (``renotice``)."""
+        """ark8: read one listed notice's id (``first``: its first id, or the GHSA alias of
+        a CVE first id, ``_listed``) and post its root when the fields give more than
+        notice. Every step that does not hold ends the work with nothing written; the
+        notice comes round again (``renotice``). 92pz: beside a CVE first id only the
+        vendor's own repository entry that names that CVE is taken, the reading a
+        member's check ties to it; a database entry for the alias is left as before."""
         repos = self._repos(scope.name)
         got = self.api.read(first, "notice", repos)
         if got is None or got.source != "ghsa" \
                 or RANK.get(ruleset.load().level([("ghsa", got.fields)], scope.name), 0) == 0:
+            return
+        cve = recompute.lookup_id(adv["id"])
+        if cve != first and not (got.vendor is not None and cve in got.vendor):
             return
         # The advisory's own page first: a notice can hold other sources before it, and
         # the pages read for it are RENOTICE_PAGES.
@@ -3661,7 +3696,7 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
                 settled = {f"{it['scope']}|{i.casefold()}" for it in state["outbox"] + r._withheld_items()
                            for i in it["ids"]}
                 merged = ledger.merge(pairs, led, r.groups, settled=settled,  # BEFORE level_for
-                                      loud=lambda c, scope: rules.evidence_rank(r._tied(c), scope))
+                                      loud=lambda c, scope: rules.evidence_rank(r._tied(c, None, scope), scope))
                 r.observe(kev_out)
                 r.mirror = (translate_kw.get("root", TRUST_ROOT_PUBKEY), mirror_fetch)  # btqg: _gone
                 r.make_way(merged)

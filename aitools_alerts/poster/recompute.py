@@ -305,7 +305,7 @@ def published_aliases(entry) -> list:
 
 
 def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None = None,
-            skip=frozenset()) -> tuple[str, bool, set, set, bool]:
+            skip=frozenset(), marks: set | None = None) -> tuple[str, bool, set, set, bool]:
     """(found, known, listed, gone, stop): the level the thread's sources state for its
     product by their fields (``ruleset.NONE`` when none does); whether every source
     was read whole; the CVEs the copy lists as this product, and those it does not
@@ -328,6 +328,11 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
     anything about this thread); a response whose class for this product cannot
     lower (3qyq: its support, a notice at most, is not counted); a first response
     that names more ids than a member reads.
+
+    ``marks``, when given, receives ``"vendor"`` when a reading counted is a vendor's
+    repository entry tied to a CVE first id (92pz). It is support: it raises and holds a
+    level. ``judge`` starts no wait for a lower level or a withdrawal on a thread that
+    has one, as a member's check confirms no lowering by one.
 
     ``counted``, when given, receives each reading counted, as ``(source, fields)``:
     an advisory response that was read, is tied and may lower, whatever it supports
@@ -373,6 +378,8 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
             else:
                 counted.append((r.source, r.fields))
                 named = named or bool(owns)
+                if first_kev and r.vendor is not None and marks is not None:
+                    marks.add("vendor")
                 for own in owns:
                     if own[0] != ruleset.NONE:
                         if rs.rank(own[0]) > rs.rank(found):
@@ -503,7 +510,8 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     the other it starts over. A thread the ledger marks withdrawn is never due; it
     is raised or stays (``leaving``)."""
     counted: list = []
-    found, known, listed, gone, stop = support(entry, scope, copy, rs, read, counted)
+    marks: set = set()
+    found, known, listed, gone, stop = support(entry, scope, copy, rs, read, counted, marks=marks)
     root, dwell = entry.root_event_id, st["dwell"]
     ever = set(st["exploited"].get(root, ()))
     if listed - ever:
@@ -516,6 +524,10 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
         info.update(known=known, listed=listed, readings=counted)
     off = found == ruleset.NONE and not listed and withdrawal(counted)  # before ``held``: what the sources state
     found = held(entry, scope, found, rs, stop, infer=not known)
+    if info is not None and "vendor" in marks and rs.rank(found) < rs.rank(entry.level):
+        # 92pz: no wait lowers this thread (below), so what its readings no longer support
+        # as the thread can carry it must not be renewed either: it steps down unconfirmed.
+        info["readings"] = []
     if entry.gone:
         dwell.pop(root, None)
         level = leaving(entry, found, known, counted, rs, scope)
@@ -537,10 +549,12 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if below_widest(entry):
         dwell.pop(root, None)  # aqcf: a second lowering would show the widest level on readers
         return None
-    if not known or (kev and gone - seen):
+    if not known or (kev and gone - seen) or "vendor" in marks:
         # Unknown, or gone from the catalog without this state ever having seen it there
         # (absence proves nothing yet): nothing moves. A wait already running keeps its
         # time and takes none for the stretch up to the next complete read.
+        # 92pz: nor on a thread whose reading counted is a vendor's entry tied to a CVE
+        # first id. It is support only: a member's check confirms no lowering by one.
         pause(st, root)
         return None
     version = copy.version if copy is not None and copy.complete else None

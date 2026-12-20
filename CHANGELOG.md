@@ -2,19 +2,21 @@
 
 ## Unreleased
 
-A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.7.
+A vendor's own repository advisory counts for an alert that leads with the CVE (ai-tools-alerts#92pz, item 2). The reader and the poster change; install both. No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.7.
 
-What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check reads the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not: an alias counted only when the database's own entry named the CVE. So the poster could set no level on such an entry that a member's check could read, and Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
+What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check, and since ai-tools-alerts#m50q the poster, read the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, neither did: an alias counted only when the database's own entry named the CVE. Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
 
 What changed.
 
-- For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, in the check's second pass, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when the pass's five requests can ask every repository for each.
+- For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, by the poster and by a member's check, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when one check's five repository requests can ask every repository for each.
 - The entry ties its advisory to the alert when its own `cve_id`, or a CVE among its `identifiers`, is the alert's first id. The alert's alias list alone ties nothing, as before.
-- Support only. The check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database.
-- When the repository could not be asked, or gave no answer, a result that is not confirmed is unread, so the alert is read again in the next run, not a day later.
-- The second pass now starts at a place that reaches every alert in turn. It moved five places an hour, which with five or ten waiting alerts was the same place every hour.
+- Support only. A member's check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database. The poster counts the reading for the level and its claim, and starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
+- A member's check that could not ask the repository, or got no answer, leaves a result that is not confirmed as unread, so the alert is read again in the next run, not a day later.
+- The second pass of a member's check now starts at a place that reaches every alert in turn. It moved five places an hour, which with five or ten waiting alerts was the same place every hour.
+- The pass that rates a listed notice again (ai-tools-alerts#ark8) takes a notice that leads with a CVE and has one such alias, from the vendor's entry that names the CVE.
+- Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, is no reading, and the candidate is asked again for the database's answer for seven days, as before.
 
-What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
+What does not change. Every request a member's check made it still makes, in the same order, before any repository request; nothing a repository says is stored. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers. An older CLI reads no repository beside a CVE first id and shows a raise that rests on one as "not verified from this machine": more, never less. Hermes CVE-2026-153026 is read by the listed-notice pass in its turn; whether it posts depends on its age at first sight (ai-tools-alerts#0dvh), as for any notice.
 
 A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.7.
 

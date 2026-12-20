@@ -22,6 +22,7 @@ RS = ruleset.load()
 CLAUDE = next(e for e in schema.load_scope() if e.name == "Claude Code")
 WEAK = dict(cwes=())  # a reviewed advisory with no weakness the rules name: a notice
 NO_FIX = [("npm", "@anthropic-ai/claude-code", "<= 9.9.9", None)]
+NPM_FIXED = ("npm", "@anthropic-ai/claude-code", "< 2.1.0", "2.1.0")
 WHEN = "2026-11-06T00:00:00Z"
 
 
@@ -921,16 +922,6 @@ def test_beside_a_vendors_entry_a_published_cve_is_an_id_the_poster_cannot_judge
     assert support(thread((G, CVE)), vendor_read(repo_json(G, R, cve=CVE, **WEAK)), catalog("v"))[:2] == ("notice", False)
 
 
-def test_a_cve_first_thread_asks_no_repository():
-    api = Api(**{G: 404})
-    api.put_repo(R, G, repo_json(G, R, cve=CVE))
-    reader = sources.Reader(api)
-    e = thread((CVE, G))
-    first = recompute.lookup_id(e.advisory["id"])
-    got = support(e, lambda i: reader.read(i, "rest", (R,) if i == first else ()), catalog("v"))
-    assert got[:2] == (ruleset.NONE, False) and api.calls == [GH_G]
-
-
 def test_a_vendors_entry_posts_at_high_where_the_database_has_none(env):
     """Acceptance: the page confirms the id, the database answers 404, the repository's
     fields rate high: a root at high with a claim, and a member's check confirms it."""
@@ -1080,25 +1071,6 @@ def test_an_id_cut_off_before_its_repository_keeps_its_turn(env, requests):
     assert posted == [ids[9], ids[19]]
 
 
-@pytest.mark.parametrize("repo_answers", [False, True])
-def test_a_cve_first_candidate_asks_no_repository_and_keeps_its_retry(env, repo_answers):
-    """A candidate whose own id is a CVE and whose page is the vendor's GHSA, which the
-    database lacks. A repository reading could not count for it (the first id is the
-    CVE), so none is asked for, and the candidate is admitted again until the database
-    answers, whatever the repository would say."""
-    cve = "CVE-2026-0001"
-    env.api.put(G, 404)
-    if repo_answers:
-        env.api.put_repo(R, G, repo_json(G, R, cve=cve))
-    env.collector([finding(fid=cve, severity="moderate")])
-    run(env, 0)
-    assert env.api.calls == [GH_G] and entries(env) == []
-    assert [d["id"] for d in env.state()["deferred"]] == [cve]
-    env.api.put(G, ghsa_json(G, cve=cve))
-    run(env, 1)
-    assert [e["level"] for e in entries(env)] == ["high"] and not [u for u in env.api.calls if "/repos/" in u]
-
-
 def test_an_id_cut_off_is_asked_first_though_new_ids_keep_coming(env):
     """Nine new ids and one that needs two requests fill a run; it is cut off after the
     database's 404. Nine more new ids come the next hour, sorted ahead of it: it is
@@ -1120,3 +1092,137 @@ def test_an_id_cut_off_is_asked_first_though_new_ids_keep_coming(env):
     run(env, 6)
     assert [u.rsplit("/", 1)[1] for u in env.api.calls[before:before + 2]] == [target, target]
     assert [(e["advisory"]["id"].split(":")[0], e["level"]) for e in entries(env)] == [(target, "high")]
+
+
+# ---------------------------------------------------------------- ai-tools-alerts#92pz: the entry beside a CVE first id
+
+def cve_read(answer, db=404, aliases=(G,), repos=(R,)):
+    """(the thread lanes' read for a thread CVE, G; the fake API): the database answers
+    ``db`` for G and the repository ``answer``."""
+    api = Api(**{G: db})
+    api.put_repo(R, G, answer)
+    reader = sources.Reader(api)
+    asks = verify.repo_asks(CVE, list(aliases), repos)
+    return (lambda i: reader.read(i, "rest", repos if i in asks else ())), api
+
+
+def marked(e, read):
+    marks, counted = set(), []
+    got = recompute.support(e, CLAUDE, kc(catalog("v"), "ok", recompute.new_state(), 0), RS, read, counted, marks=marks)
+    return got, marks, counted
+
+
+def test_a_vendors_entry_ties_its_advisory_to_a_cve_first_id():
+    e = thread((CVE, G))
+    read, api = cve_read(repo_json(G, R, cve=CVE))
+    got, marks, counted = marked(e, read)
+    assert got == ("high", True, set(), {CVE}, False) and marks == {"vendor"} and api.calls == [GH_G, REPO_G]
+    assert [(s, f["ghsa_id"], f["repository"], f["type"]) for s, f in counted] == [("ghsa", G, R, None)]
+    assert read(G).names == () and read(G).vendor == (CVE,)  # the CVE is no name: nothing is read on from it
+    for less, level in ((WEAK, "notice"), (dict(withdrawn_at=WHEN), ruleset.NONE)):
+        got, marks, _ = marked(e, cve_read(repo_json(G, R, cve=CVE, **less))[0])
+        assert got[:2] == (level, True) and marks == {"vendor"}  # read whole; ``judge`` lowers nothing on it
+
+
+@pytest.mark.parametrize("answer", [repo_json(G, R), repo_json(G, R, cve="CVE-2026-0002"), 404, 500,
+                                    repo_json(G, R, cve=CVE, state="draft"), repo_json(G2, R, cve=CVE)],
+                         ids=["no cve", "another cve", "404", "500", "draft", "another advisory"])
+def test_an_entry_that_does_not_name_the_cve_is_not_counted(answer):
+    got, marks, counted = marked(thread((CVE, G)), cve_read(answer)[0])
+    assert got == (ruleset.NONE, False, set(), {CVE}, False) and not marks and not counted
+
+
+def test_the_database_s_entry_for_the_alias_wins_and_no_repository_is_asked_without_the_rule():
+    e = thread((CVE, G))
+    read, api = cve_read(repo_json(G, R, cve=CVE, cwes=("CWE-506",)), db=ghsa_json(G, cve=CVE))
+    got, marks, _ = marked(e, read)
+    assert got[:2] == ("high", True) and not marks and api.calls == [GH_G]
+    read, api = cve_read(repo_json(G, R, cve=CVE), repos=())
+    assert marked(e, read)[0][:2] == (ruleset.NONE, False) and api.calls == [GH_G]
+    four = [G, G2, "GHSA-aaaa-aaaa-aaaa", "GHSA-bbbb-bbbb-bbbb"]  # more aliases than a member reads: none is asked
+    read, api = cve_read(repo_json(G, R, cve=CVE), aliases=four)
+    assert marked(thread((CVE, *four)), read)[0][:2] == (ruleset.NONE, False) and not [u for u in api.calls if "/repos/" in u]
+
+
+def test_a_tied_entry_that_states_less_starts_no_wait():
+    """Support only. The same fields from the database start the wait for a lower level."""
+    e = thread((CVE, G))
+    for answer in (repo_json(G, R, cve=CVE, **WEAK), repo_json(G, R, cve=CVE, withdrawn_at=WHEN)):
+        got, st = hourly(e, cve_read(answer)[0], 200, cat=lambda h: catalog(f"v{h // 6 + 1}"))
+        assert got == [None] * 201 and st["dwell"] == {}
+    got, st = hourly(e, cve_read(None, db=ghsa_json(G, cve=CVE, **WEAK))[0], 30, cat=lambda h: catalog(f"v{h // 6 + 1}"))
+    assert ("due", "notice") in got
+
+
+def test_a_patched_version_in_a_tied_entry_ends_what_stop_using_completed_and_is_not_renewed():
+    """A critical by stop_using from the vendor's entry, which then states a patched
+    version: a member's check of the same entry finds high. The thread is not lowered by
+    a wait (support only) and the reading no longer confirms it, so no renewal keeps the
+    critical: it steps down as any level nothing confirms."""
+    stop = [{"verb": "stop_using", "target": "Claude Code", "value": None}]
+    e, st = thread((CVE, G), level="critical", actions=stop, root_fixed=""), recompute.new_state()
+    copy = kc(catalog("v"), "ok", st, 0)
+    for packages, confirms in ((NO_FIX, True), ((NPM_FIXED,), False)):
+        info = {}
+        read = cve_read(repo_json(G, R, cve=CVE, cwes=("CWE-506",), packages=packages))[0]
+        assert recompute.judge(e, CLAUDE, copy, RS, st, 0, read, info) is None and st["dwell"] == {}
+        assert info["known"] and bool(info["readings"]) is confirms
+
+
+def member_cve(env, entry):
+    """The member's own check of a published CVE-first thread: the same API, and a catalog
+    that does not list the CVE."""
+    adv = schema.validate(entry["advisory"])
+
+    def fetch(url, etag, limit, timeout):
+        if url == verify.KEV_URL:
+            return 200, None, json.dumps(catalog("v")).encode()
+        return env.api(url, etag, limit, timeout)
+    cache = verify.run([adv], [adv], env.config.ledger.parent, fetch=fetch, now=T0)
+    return verify.result_for(adv, cache)["claude-code\nClaude Code"]
+
+
+def test_a_cve_first_candidate_posts_at_high_from_the_vendors_entry(env):
+    """Acceptance: the candidate's own id is a CVE, its page the vendor's GHSA, which the
+    database lacks; the vendor's entry names the CVE and its fields rate high. A root at
+    high, a claim about the alias, and a member's check of the root confirms it."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    env.collector([finding(fid=CVE, severity="moderate")])
+    relay = run(env, 0)
+    (e,) = entries(env)
+    assert e["level"] == "high" and e["floor"] == "notice" and [c[0] for c in relay.calls if c[1] is None] == ["feed"]
+    assert e["advisory"]["id"].startswith(CVE) and env.api.calls == [GH_G, REPO_G]
+    said = wire.claim_of({"tags": [["claim", e["claim"]]]})
+    assert (said["id"], said["level"], said["fields"]["repository"]) == (G, "high", R)
+    assert member_cve(env, e)["result"] == "confirmed"
+    assert hours(env, 1, 3) == []
+
+
+@pytest.mark.parametrize("answer", [repo_json(G, R), repo_json(G, R, cve="CVE-2026-0002"), 404, 500],
+                         ids=["no cve", "another cve", "404", "500"])
+def test_an_entry_that_ties_nothing_sets_no_level_and_keeps_the_retry(env, answer):
+    """The reading could not count, so it does not stand in for the database's: the
+    candidate is admitted again until the database answers."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, answer)
+    env.collector([finding(fid=CVE, severity="moderate")])
+    run(env, 0)
+    assert entries(env) == [] and [d["id"] for d in env.state()["deferred"]] == [CVE]
+    env.api.put(G, ghsa_json(G, cve=CVE))
+    run(env, 1)
+    assert [e["level"] for e in entries(env)] == ["high"]
+
+
+def test_a_cve_first_thread_is_raised_when_the_vendors_entry_states_more_and_never_lowered_by_it(env):
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    env.collector([finding(fid=CVE, severity="moderate")])
+    run(env, 0)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE, cwes=("CWE-506",)))
+    relay = run(env, 1)
+    assert levels(relay) == [{"level": "critical"}]
+    (e,) = entries(env)
+    assert e["level"] == "critical" and member_cve(env, e)["result"] == "confirmed"
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE, **WEAK))
+    assert hours(env, 2, 60) == [] and entries(env)[0]["level"] == "critical" and state(env)["dwell"] == {}

@@ -453,3 +453,44 @@ def test_a_reading_too_large_for_a_claim_posts_no_root_from_the_pass(env):
             *(("npm", f"some-other-package-number-{n:03d}", "< 1.0.0", "1.0.0") for n in range(40))]
     env.api.put(G, ghsa_json(G, packages=many))
     quiet(env, before)
+
+
+# ---------------------------------------------------------------- ai-tools-alerts#92pz: a CVE-first notice
+
+CVE, R = "CVE-2026-0001", "anthropics/claude-code"
+
+
+def listed_cve(env):
+    """The live case's shape: a notice whose first id is a CVE and whose page is the
+    vendor's GHSA, which the database lacks; listed and forgotten."""
+    env.api.put(G, 404)
+    return listed(env, note(fid=CVE))
+
+
+def test_a_listed_cve_first_notice_is_raised_from_the_vendors_entry_that_names_the_cve(env):
+    from advisories import repo_json
+    from test_advisory_recompute import member_cve
+    listed_cve(env)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    (root,) = feed(run(env, LATER))
+    assert (root.id, root.level, list(root.aliases)) == (CVE, "high", [G])
+    (e,) = env.ledger()[0]
+    assert e["level"] == "high" and e["floor"] == "notice"
+    said = __import__("aitools_alerts.wire", fromlist=["wire"]).claim_of({"tags": [["claim", e["claim"]]]})
+    assert (said["id"], said["level"], said["fields"]["repository"]) == (G, "high", R)
+    assert member_cve(env, e)["result"] == "confirmed"
+    assert inventory(env)["known"][f"Claude Code|{CVE.lower()}"]["level"] == "high"
+    assert run(env, LATER + HOUR).calls == []
+
+
+@pytest.mark.parametrize("case", ["another cve", "no cve", "no entry", "the database holds the alias"])
+def test_a_listed_cve_first_notice_is_left_without_the_vendors_tie(env, case):
+    """An entry that names another CVE or none ties nothing; and a database entry for the
+    alias is outside this pass, as it was before."""
+    from advisories import repo_json
+    before = listed_cve(env)
+    if case == "the database holds the alias":
+        env.api.put(G, ghsa_json(G, cve=CVE))
+    elif case != "no entry":
+        env.api.put_repo(R, G, repo_json(G, R, cve="CVE-2026-0002" if case == "another cve" else None))
+    quiet(env, before)
