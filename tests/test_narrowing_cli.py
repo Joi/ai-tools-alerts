@@ -392,7 +392,7 @@ def test_a_refused_lowering_and_a_narrowing_do_not_stop_each_other(feed, monkeyp
     assert refusal(G1, "notice", "high") in out and REFUSED not in out
     (d,) = matches(capsys)
     assert (d["level"], d["lowering_refused"], d["product"]["fixed"], d["narrowing_refused"]) == ("high", "notice", "9.9.9", False)
-    assert State.load().refused == {root["id"]} and reply["id"] in State.load().lowerings
+    assert set(State.load().refusals) == {root["id"]} and reply["id"] in State.load().lowerings
 
 
 def test_a_refused_narrowing_does_not_stop_the_lowering_s_wait(feed, monkeypatch, capsys, reader_clock):

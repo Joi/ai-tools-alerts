@@ -1,0 +1,261 @@
+# z3bp: a relay-bot lowering stays applied while a lower one waits
+
+Issue: ai-tools-alerts#z3bp. It unblocks ai-tools-alerts#1qdg (the poster lowers OpenSSH again).
+
+**Two parts, landed separately** (decided after the spec review, 2026-12-20; its findings and what was done with each are at the end):
+
+- **Part 1, the memory of a refusal** (ai-tools-alerts#ha3b; built first). What this machine's check has read against a thread's lowerings is remembered with its level and its time, independently of the thread's current offer. `aitools_alerts/state.py`, `verify.py`, `cli.py`. It changes single-lowering threads in four named ways and is tested alone.
+- **Part 2, the fallback rule** (ai-tools-alerts#z3bp). The replay keeps each level's replies, and a reader stays at a level whose reply has stood. `aitools_alerts/pull.py`, `cli.py`, `mirror/export_mirror.py`, `poster/signer.py` (one line), `spec/wire.md`. It rests on Part 1.
+
+No wire, schema or ledger change in either part.
+
+## Problem
+
+A relay-bot thread has one published lowering at a time (`Thread.offered`, its reply `offered_by`). When the bot publishes a second, lower one, `pull._bot_reply` replaces the first, and `pull._level_standing` shows the widest state until the new one applies. A lowering the member's check cannot settle applies after 72 hours of signed checkpoints, so for those 72 hours the thread shows a level above the one it showed the day before.
+
+OpenSSH (CVE-2026-123158) is the case: root at critical with no claim, lowered to high on 2026-11-24, and its sources now support notice. A lowering to notice cannot be confirmed for a root with no claim (`verify.claimed`), so every reader that matches stock OpenSSH would show critical for 72 hours. The poster's below-widest hold (`recompute.below_widest`, v0.8.3) avoids that by never lowering the thread again.
+
+The first design (branch 1qdg-out-and-nameless-threads-lower, commit 0077f83) kept each replaced offer and asked the check about each. Its review found eleven things a sound rule must answer. The section "The eleven findings" says where each is answered.
+
+A rule that keeps two levels of one thread needs a memory of refusals that knows levels. Today's memory is the root's id in `State.refused`: no level, no time. The review of this spec also found four defects in that memory that exist on main today and that a second level would make worse. Part 1 mends the memory first.
+
+## Scope of the guarantees
+
+These govern what `pull.standing` decides from relay-bot lowerings. They do not govern:
+
+- **Expiry.** `pull.active` ages a claimed thread below the level `standing` gives, as today.
+- **A curator's hold.** While one is in force the thread is as the curator left it and the hold's own question decides, as today. A curator's title fix on a thread at a stood high shows it at the curator's state, critical, for the hold. The curator role is unused on the feed.
+- **A clean reader against a continuing one.** A continuing reader that remembers a refusal shows more than a clean one for as long as its reads fail. That is the memory working.
+
+## Part 1: the memory of a refusal
+
+### What is wrong today
+
+1. **An older confirmation ends a newer refusal.** A cached result is keyed by the advisory's content and the level asked, so two channel copies share one. A confirmation of notice read yesterday for one copy, still inside `FRESH_S`, confirms the other copy's lowering to notice today, though this machine read critical support for that copy an hour ago. Freshness is an age; nothing orders the two reads.
+2. **The wait can be over in the command that ends the refusal.** While a thread is refused its reply's time is set to the checkpoint's at each run. When the refusal ends, the time is the last run's. A machine that was off for three days applies the lowering in the same command.
+3. **`pull` alone forgets an omission** (not fixed here: ai-tools-alerts#nrwt). `aitools-alerts pull` accepts a checkpoint without bringing the record of waits up to date. A checkpoint that omits a reply, then one that lists it again, both taken by `pull`, leave the old time in place.
+4. **Support the reader has read for the alert it shows is not counted.** Once a lowering to X has applied unchecked, the sources are also asked about the thread as shown (`cli._judged`: the widest state at X). That question and the lowering's question pick aliases differently, so one can read critical while the other reads less. Today the thread stays at X beside a line that says the source supports critical.
+5. **A refusal is recorded only while the checkpoint lists the reply.** The check is asked either way, so the refusal is printed and not remembered.
+
+### The record
+
+`unverified.json` gains `refusals`: `{root id: [level, at]}`. `level` is the highest level this machine's check has read a source support for the thread while a lowering of it was published; `at` is the time of the cached result that showed it (`held["at"]`, this machine's clock as the source check reads it). One entry per stored relay-bot thread at most, so the record's bound holds; the loader checks the shape and the bound as for the other keys.
+
+- A record written before this change has no such key: it is read as holding none.
+- **A root's id in `refused`** (a 0.8.5 record) carries no level. It is moved as `refusals[root] = ["critical", now]`, the top level, whatever the thread shows when it is moved: the result does not depend on the order of the move and a later raise. `now` is this machine's clock, so only a later read can bring it down. It refuses from the first command on, moved or not (`_floors` reads the old id as the top level). The id leaves `refused` at the first run under a checkpoint; `refused` keeps the narrowing keys and marks, unchanged.
+- A 0.8.5 reader run on a record with the new key calls it damaged and starts it again: every wait restarts and every refusal is asked again. Earlier additions to this file (`supported`, `probation`) behave the same on a downgrade.
+
+### The evidence and the update (`cli._note_offers`)
+
+For every stored relay-bot thread whose offer a relay bot published (`offered_by` is set), at each run, with or without a checkpoint and whether or not the checkpoint lists the reply:
+
+- `to`: the level the offer brings the thread to: the offer, and notice for a withdrawal (also on a thread that stands at notice).
+- **Support read** (`verify.support`): the highest `source` among the `below-source` products of the cached results of the lowering's own question (`at_level(widest, offered, claimed)`) and of the thread's states as the reader judges and shows them (`cli._evidence`): the widest state and the state as posted, each at `to` and at the level it stands at. Counted when above `to`, with the time of the newest result that shows that level. A `below-source` result stands at any age, as today. A result counts only when it is of the state's own products.
+- **Allowed** (`verify.allowed_at`): a fresh result of the lowering's question that confirms it, or that rests on whole reads of authorities giving no more. With the time of that result.
+
+Then, with `mem` the thread's entry:
+
+1. Support read: the level becomes the higher of the two, and the time the later of the two. Neither ever moves back while support is read.
+2. With no support cached, and `to` below `mem`'s level: an allowing result **read after** `mem`'s time, under a checkpoint issued no earlier than that read, brings the entry down to `[to, that time]`. When `to` is notice the entry is removed. A result read at or before `mem`'s time changes nothing; nor does any result while the stored checkpoint is older than the read.
+3. An offer at or above `mem`'s level changes nothing, confirmed or not. So a bot that returns to high, has that confirmed, and then offers notice again meets the same refusal.
+4. Nothing else touches it: not a failed read, a lost cache, a turned-off check, a raise, a new reply, a reply the checkpoint stops listing, or a thread with no offer for a time. The entry goes when the thread is no longer stored.
+
+The entry refuses every lowering of the thread to a level below its level.
+
+**While an entry is held, the sources stay asked about the thread's lowered states** (`cli._lowered`, added to what `_matches` asks). Without this a result that refused the lowering would drop out of the cache as soon as the thread returned to its widest level (the cache keeps current states only), and the next confirmation of the question would apply the lowering again: the thread would alternate. With it, the support is read again each day and the entry ends on a read.
+
+**Clocks.** The times are those of the source check's runs, this machine's clock at the start of a run. A later run's result is a later read. Two runs that overlap (each lasts 30 seconds at most) are ordered by their starts; the source is taken not to have changed between them. A time after the clock (the clock was set back) is restated as now in the entry, and a cached result dated after the clock is never fresh (`verify.lowering`) and is read again at the next run (`verify._due`), so no result written under the wrong clock can end an entry. A clock set forward only makes entries older, which later reads then end as they should.
+
+**Concurrency.** The record is rewritten under the state lock from what is on disk then, as before. Support this command read before it had the lock is carried into that rewrite (it only raises entries), so a result another command's run has replaced on disk, or one that could not be saved, still refuses. A come-down is never carried in: it is decided under the lock, from the results on disk.
+
+### What the memory does
+
+- **No wait runs.** The reply's time is set to the checkpoint's while the entry refuses its level, as today.
+- **The wait starts when the refusal ends.** In the run that brings the entry down, the reply's time is set to the checkpoint's once more, and that checkpoint is no older than the read (rule 2).
+- **No cached answer applies a refused lowering.** `cli._Check` holds, per widest state, the entry's level (`_floors`; channel copies share it, the higher counts). It answers None where the cache would answer True for a level below it, at any age of the result. So `pull.standing` cannot apply a lowering the memory refuses, and `verify` and the source lines report by the same check. False is unaffected. `verify.lowering` itself is unchanged.
+- What `_note_offers` returns leaves out a refused reply, as today.
+
+### `pull` alone
+
+Not in this change. Defect 3 needs the record of waits pruned in the same step that accepts a checkpoint (pruning after it is lost when the command dies between the two), which is a change to `pull.fetch`'s save order and its own tests. It is filed as its own issue (see the plan review below).
+
+### Part 1 tests
+
+`tests/test_refusal_memory_cli.py`, against a served mirror with the real verifier over a fake network; `tests/test_withdrawn.py` for `verify.support` and `verify.allowed_at`; `tests/test_unchecked_lowering.py` for the record.
+
+1. The entry is `[level, time of the read]`; higher support raises the level; lower support later leaves the level and moves the time on.
+2. Confirming a lowering to high leaves the entry; a later offer of notice with every read failing is never applied, past 72 hours and more.
+3. A fresh cached confirmation older than the entry applies nothing, through 72 hours and more; a read after the entry brings it down to the level allowed, and the lowering applies.
+4. A refusal does not end under a checkpoint issued before the read that ends it; under the next checkpoint it ends, the 72 hours start there, and the lowering applies at 72 hours and not one second earlier.
+5. Support read for the alert as it shows once lowered refuses the lowering, and that state stays asked about.
+6. Two channel copies: each root has its entry and each reply its time (asserted per root id).
+7. A 0.8.5 record with the root's id: moved as the top level, refuses with every read failing, and comes down on a later read.
+8. The time never moves back and never passes the clock (three cases).
+9. Support a command read is kept when the results on disk have changed before it has the lock; with no check nothing is read; a command with no checkpoint remembers.
+10. The record round-trips; a damaged `refusals` is "damaged"; a record without the key loads; the bound.
+11. Every existing test of `State.refused` for a lowering is restated against `refusals`.
+
+## Part 2: the fallback rule
+
+### 1. What the replay keeps (`pull._Hold`, `pull._bot_reply`)
+
+Levels are ordered withdrawn < notice < high < critical. `withdrawn` is the relay bot's withdrawal (`wire.WITHDRAWN`), below every level.
+
+`_Hold` gains `lows`: for a level below the widest state's, the first and the newest relay-bot reply since which the bot's word has stayed at that level or below (one id when they are the same reply). At most three levels, two ids each. `_bot_reply` keeps it:
+
+- **A level-only lowering to q.** Every entry below q is removed. The entry for q is created with this reply, or gets it as its newest. Each entry above q gets it as its newest.
+- **A withdrawal.** The same with q withdrawn; and an entry for notice is created with this reply when there is none and the widest state stands above notice. A withdrawal the check does not confirm is already read as a lowering to notice from its reply (spec/wire.md, "A withdrawal").
+- **A block that applies and names a level** (the widest state's level, or a raise). Every entry is removed, with `offered`, as today.
+- **A curator's retraction, `level:` line, or patch that names a level.** Every entry is removed. Each already replaces `offered` and clears `offered_by`. A curator's reply that names no level starts a hold and leaves the entries (see "Scope of the guarantees").
+
+`offered` is the bot's newest word, as today. `offered_by` is the first reply of its entry. So a level the bot returns to after going lower keeps its first reply: critical, high (R1), notice (R2), high (R3) leaves `offered` high and `offered_by` R1.
+
+An entry is created only for a level a reply named, and for notice by a withdrawal. A lowering to notice creates no entry for high. A thread lowered once has one entry of one reply, and everything about it is as after Part 1.
+
+**Why two replies.** A wait counts only while a checkpoint lists its reply. Were only the first kept, a checkpoint that omitted it and listed the newer one would leave a continuing reader at the widest level for good while a clean reader, which never stored the first, went down. With both, the level stands when either has stood. A reply between the two that alone is listed gives the continuing reader a longer wait than a clean one; that is the safe side.
+
+`Thread` gains `fallbacks`: `((level, (reply ids)), ...)`, lowest level first: the entries above the offer and below the widest state's level. `pull.unchecked(t)` lists what may apply without the check's confirmation, lowest first: the offer with its entry's replies when a relay bot published a level, then `fallbacks`. For a withdrawal it is `fallbacks` alone, whose first entry is notice.
+
+### 2. What a reader shows (`pull._level_standing`)
+
+A curator's hold in force is decided as today. Otherwise, with `said = check(widest, offered, stated)`:
+
+- `said` is True: as today.
+- Otherwise each entry of `pull.unchecked(t)` is tried from the lowest level up. An entry applies when one of its replies has stood 72 hours in `since`. The first that applies sets the level.
+- None applies: the widest state, as today.
+
+`refused` is the offer when `said` is False; `waiting` is the lowest entry's level when it did not apply and `since` holds one of its replies; both as today.
+
+**The memory decides what is refused.** Part 1's entry refuses every level below its level: `_note_offers` leaves those entries' replies out of `since` and pins their times, each level by itself. Its evidence is extended to every entry: the lowering's question, and the shown-state result at each entry's level. `pull.standing` called with a check and no memory (a test, another caller) blocks every entry when `said` is False.
+
+**The check never confirms a fallback.** It applies by having stood. The cached result is the judgment at the offered level, and its per-product `why` does not say whether the same reads would confirm a higher level (`judge` returns `match` before it looks at whether every source may lower). Asking about the higher level too would be a second question answered by another run. Cost: a reader whose check confirmed the first lowering less than 72 hours before the second shows the widest level until the first reply's 72 hours are over.
+
+**A withdrawal.** Confirmed, it hides the thread. Not confirmed, its notice reading is the notice entry, then the higher entries. So critical, high (R1, stood), withdrawn (R2), support read at high: the withdrawal is refused and the thread stays at high.
+
+### 3. The record of waits (`pull.offers`)
+
+`offers` keeps a time for every reply of `pull.unchecked(t)`, beside `offered_by` and `narrowed_by`, under today's condition: the checkpoint lists the reply and the root. A reply no entry names any more is dropped.
+
+**A pending lowering that is replaced matures.** high (R1) listed at T, notice (R2) at T + 10 hours: high applies at T + 72 hours while notice waits until T + 82. Intended: the 72 hours are the time in which the bot can take a statement back and the member's check can contradict it. A lower lowering takes nothing back; the bot's word has been "high or lower" since R1. A key that wanted notice unchecked gets it no sooner than by posting notice alone.
+
+### 4. Probation
+
+`barred` is judged per reply, as today: its signer's key or the root's. A barred reply does not count; the entry's other reply still can.
+
+### 5. Channel copies
+
+Each copy is its own thread with its own entries, waits and memory. When their levels differ (one copy's reply listed later), the CLI lists each copy and says so once, and the mirror page's row takes the higher copy, both as today. Tests assert both with staggered replies.
+
+### 6. The mirror page and the signer
+
+- `mirror/export_mirror.py` calls `pull.standing` with no check and its own record, so it gains rule 2. Its reply-to-root map, which decides what the record carries over, is built from `pull.unchecked(t)` as well as `offered_by` and `narrowed_by`.
+- `poster/signer.py` lists a thread by its core events when a reader builds the same thread from them (`_reads_alike`, every field). The core holds every reply that names a level; a withdrawal names none and can be left out, and the replay then gives another `offered_by`. `_core` takes withdrawals too. Without it the signer would fall back to listing every event of such a thread, or sign nothing when they do not fit. A test builds the checkpoint of a thread with a withdrawal followed by a level.
+
+### Part 2 tests
+
+1. Replay: the entries after each sequence above and of finding 8; a curator's retraction, `level:` line and patch clear them; a title-only curator reply does not; a raise clears them. The existing assertion for withdrawn then notice changes to the withdrawal's reply.
+2. Standing: critical, high stood, notice waiting gives high with `waiting` notice; then notice.
+3. Both orders of withdrawal and notice; a confirmed withdrawal hides, and a later level shows the thread again.
+4. A replaced pending lowering matures at its own 72 hours.
+5. A checkpoint that omits the first reply and lists the newest: the level stands by the newest reply's wait. Omitting and restoring through `pull` alone.
+6. CLI, real verifier: high stood, notice refused while the source supports high: `run --json` shows high and `lowering_refused` notice. While it supports critical: critical. The shown-state result at high reading critical: critical.
+7. CLI: a lowering refused, replaced by a lower one, every read failing: nothing applies.
+8. CLI: probation of one reply's signer and of the root's.
+9. CLI: a refused narrowing stops no fallback; a refused lowering stops no narrowing.
+10. CLI and mirror: staggered channel copies.
+11. CLI: a clean and a continuing reader on one feed.
+12. Mirror: the record keeps a fallback's time across runs.
+13. Signer: the checkpoint of a withdrawn-then-level thread.
+14. `tests/test_wire_compat.py`: a feed with two lowerings; every released reader shows the level this reader shows or higher.
+
+## The eleven findings
+
+| # | Finding | Answer |
+|---|---|---|
+| 1 | `State.refused` holds a root id, not a level | Part 1: the memory is the support read, with its time, thread-wide and independent of the offer. |
+| 2 | Kept levels are never asked; `verify.run` drops their results | No kept level is asked. A fallback applies by standing; the memory, which outlives any result, refuses it. |
+| 3 | Answers at different levels disagree | One question confirms. Any support read blocks, and a confirmation counts only when read after it. |
+| 4 | Withdrawal then notice; alternation | Part 2 section 1: both orders keep the notice entry. Three levels, two ids each, however often the bot alternates. A withdrawal hides only while it is the newest word and confirmed. |
+| 5 | Curator actions; reply ids | Part 2 section 1. Entries are written only in `_bot_reply`. |
+| 6 | A superseded pending offer matures | Part 2 section 3. |
+| 7 | The mirror drops kept timestamps | Part 2 section 6. |
+| 8 | A return to high; an intermediate raise | Part 2 section 1. A return to a level the bot named, with nothing above it since, keeps that level's first reply. A raise to a level below the widest removes the entries below it. A return after a withdrawal to a level the bot had not named (critical, withdrawn, high) starts a new wait at the widest level, as today: the reader does not read a withdrawal as a statement about high. |
+| 9 | A clean reader gains nothing | "Scope of the guarantees". A clean reader starts every wait at its first checkpoint: the widest state for 72 hours, or what its check confirms, then the lowest level. |
+| 10 | Tests | Both test lists. |
+| 11 | Old readers | Below. |
+
+## Old readers
+
+Nothing here changes a reader already installed. What each shows when a thread is lowered a second time, to a level its check cannot confirm, with every reply listed throughout; read from the tags:
+
+| Reader | A second, lower relay-bot lowering |
+|---|---|
+| v0.1.4 to v0.1.8 | Skips every relay-bot lowering. The thread stays at its root's level. |
+| v0.2.0, v0.2.1 | Keeps the newest lowering and applies it only when its own check confirms it. The thread returns to its root's level and stays there. |
+| v0.3.0 to v0.8.5 | Shows the widest level for 72 hours of checkpoints, then the lower one. |
+| With Part 2 | Stays at the level it showed. |
+
+The release notes carry this table. The issue names v0.1.4 to v0.1.7 and v0.2.1; the tags show v0.1.8 skips lowerings too and v0.2.0 behaves as v0.2.1. When the poster may lower OpenSSH is ai-tools-alerts#1qdg's decision, after the release (ai-tools-alerts#189y).
+
+## Blast radius and rollback
+
+- **Part 1.** A member sees a difference only where the list under "What is wrong today" applies; each shows the same level or a higher one, except that a refusal the reply's checkpoint did not list is now remembered. The record gains a key; a downgrade restarts it (above). Rollback: install 0.8.5.
+- **Part 2.** Only a thread with two or more relay-bot lowerings, or a withdrawal beside a lowering. None exists today: the poster's hold prevents it. The signer lists a withdrawal reply it could leave out before.
+- **Release.** Not in this change. A comment on ai-tools-alerts#189y says what the release session must do, and that it releases both parts together or Part 1 first.
+
+## Alternatives considered
+
+- **Keep each replaced offer and ask the check about each** (the first design). Two questions answered by different runs.
+- **A lowering to L counts for every level above L.** Then critical, withdrawn, high would not return to critical. Rejected: a single refused lowering to notice would apply at high after 72 hours when the check has read support at high, and spec/wire.md says a refused lowering does not apply. That lowers a safeguard.
+- **Let the check confirm a fallback.** Rejected in Part 2 section 2.
+- **Keep the memory in `refused` as a hash of root and level.** No shape change, and a 0.8.5 reader would drop only the key. Rejected: it carries no time, so an older confirmation still ends a newer refusal.
+- **Step the memory down to the support a whole read shows** (critical remembered, high read whole). Rejected: a `below-source` result does not say its reads were whole or its sources may lower. The memory goes only when a result at the offer's level clears it.
+- **Poster only: never send a second lowering.** That is the hold in place; it strands OpenSSH at high.
+
+## Size
+
+Part 1: about 200 lines of code and 400 of tests as built. Part 2: about 150 of code and 350 of tests. Each under 600 with its plan and run record.
+
+## Spec review, 2026-12-20
+
+fresheyes gpt-6.2-sol high, run 20261220-152111-f813a0, on snapshot 4203faf9: 2 BLOCKER, 11 SUBSTANTIVE.
+
+| Finding | Disposition |
+|---|---|
+| B: an older confirmation overrides a newer refusal (shared cache result) | Fixed: Part 1; after the plan review the entry itself refuses in `_Check`, and its time orders only the come-down. |
+| B: the reader can show high beside its own critical result (the shown state's question) | Fixed: the shown-state result is evidence, Part 1 and Part 2 section 2. |
+| S: returning to high erases a refusal of notice | Fixed: the entry does not depend on the offer. Part 1 test 6. |
+| S: the update skips unlisted replies and a withdrawal on a notice thread; `max` blocked the step down; what proves a ceiling | Fixed: updated for every thread with a relay-bot offer; the partial step down is dropped (Alternatives). |
+| S: an omission accepted by `pull` leaves the old time | First fixed in Part 1; after the plan review split out as ai-tools-alerts#nrwt. |
+| S: a wait can be over in the command that ends the refusal | Fixed: Part 1, the time is set again in that run. |
+| S: the first reply displaces a later listed one; the signer | Fixed: Part 2, two replies per entry; `_core` takes withdrawals. |
+| S: curator holds against the continuity promise | Fixed: "Scope of the guarantees"; a title-only reply leaves the entries and is tested. |
+| S: two channel copies, staggered | Fixed: Part 2 section 5 and tests. |
+| S: guarantees need scope (expiry, clean against continuing, downgrade) | Fixed: "Scope of the guarantees"; the downgrade now restarts the record. |
+| S: tests missing | Fixed: both lists; the compatibility fixture; the old-reader row is qualified. |
+| S: split | Done: two parts, ai-tools-alerts#ha3b first. |
+| S: the snapshot commit's subject | Rebutted: a dangling commit made for the review (`git commit-tree`), on no branch and never pushed. |
+
+## Plan review, 2026-12-20
+
+fresheyes gpt-6.2-sol high, run 20261220-153323-05c96e, on snapshot 4bdcafea, read the plan with this spec's Part 1: 7 BLOCKER, 10 SUBSTANTIVE. The rules of Part 1 above are the rules after it. The first draft ordered cached results by time inside `verify.lowering(after=)`; that is gone.
+
+| Finding | Disposition |
+|---|---|
+| B1: an older, higher result moves the entry's time back | Fixed: level and time move separately, each only forward (rule 1; test 8). |
+| B2: a confirmed return to a higher offer erases the refusal of the lower level | Fixed: an offer at or above the entry's level changes nothing; an entry comes down only to the level a read allowed (rules 2, 3; test 2). |
+| B3: a newer affirmative answer goes around an entry that still refuses | Fixed: the entry itself refuses in `_Check`, whatever the cached answer and its age (test 3). |
+| B4: the rewrite under the lock can drop support the command read | Fixed: support read before the lock is carried into the rewrite (test 9). |
+| B5: a command whose first calculation changes nothing skips the lock | Rebutted: it is main's behaviour (`cli._note_offers` compares before locking, v0.8.5) and not narrowed here. Such a command writes nothing and shows what the record held when it started: the same output as if it had ended a moment earlier. A refusal another command saves meanwhile is on disk for every later command. |
+| B6: `held["at"]` is not an order (taken before the requests, re-dated, clock changes) | Fixed where it decides: see "Clocks". A kept contradiction is re-dated forward only, which asks for a still later read. Overlapping runs are ordered by their starts, stated as a limit. |
+| B7: the move of a 0.8.5 id depends on order, and a future-dated confirmation | Fixed: moved as the top level; a result dated after the clock is never fresh (test 7). |
+| S8: a thread the manifest retracts (`wide` None) | Fixed: skipped in `_floors`, the move and the update. |
+| S9: `check` None | Fixed: nothing is read and nothing changes (test 9). |
+| S10: nothing set up without a usable checkpoint | Fixed: the support is recorded and the entry refuses with no checkpoint; only the come-down and the times need one (test 9). |
+| S11: the evidence leaves out states the reader checks | Fixed: `_evidence` (the widest state and the state as posted, lowered and not); a withdrawal's floor is notice on a notice thread too. |
+| S12: the prune after `pull` is not atomic, and ignores the root | Split out: ai-tools-alerts#nrwt. Removed from this change. |
+| S13: restart at a stale stored checkpoint | Fixed: rule 2's checkpoint condition (test 4). |
+| S14: `verify` and the source lines build a check without the memory | Fixed: `_lowering_check` gives every check the floors. |
+| S15: assertions on the key set and on `refused` | Fixed: restated against `refusals`. |
+| S16: `support` trusts the shape of a result | Fixed: only a result of the state's own products, and only a level it knows. |
+| S17: tests (both orders, the time persisted, per root) | Fixed: tests 1, 3, 6, 8. |

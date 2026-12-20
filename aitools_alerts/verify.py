@@ -52,7 +52,7 @@ from .state import write_json
 
 __all__ = ["KEV_URL", "HOSTS", "LIMITS", "TIMEOUT", "MAX_FETCHES", "MAX_REPO_FETCHES", "MAX_REPOS", "RUN_SECONDS", "FILE",
            "BOT", "norm_id", "released_id", "url_of", "repo_url", "default_fetch", "state_key", "judge", "summary", "load", "run",
-           "result_for", "at_level", "lowering", "claimed", "Asked", "Unsaved", "TooLarge", "pkey", "scope_of",
+           "result_for", "at_level", "lowering", "support", "allowed_at", "claimed", "Asked", "Unsaved", "TooLarge", "pkey", "scope_of",
            "narrowing", "fixed_stated"]
 
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -730,6 +730,51 @@ def lowering(adv, level: str, cache: dict | None, now: float, rs=None, stated=No
             or held is None or not 0 <= now - held["at"] <= FRESH_S:
         return None
     return True if whole or said or rs.rank(level) >= rs.rank(rs.reading_cap) else None
+
+
+def support(adv, level: str, cache: dict | None, rs=None, stated=None, pin=None, floor: str = "notice", also=()):
+    """(the highest level a source supports, the time of the result that shows it) among
+    what this machine has read against lowering ``adv`` to ``level``, or None (ha3b).
+    ``adv`` is ``pull.widest`` of the thread, ``level`` its published offer (a level, or
+    ``withdrawn``) and ``floor`` the level the offer brings the thread to (notice for a
+    withdrawal).
+
+    The cached results read: the lowering's own question (``at_level``, as ``lowering``
+    reads it), and those of ``also``, the thread's states as this reader shows and judges
+    them (``cli._evidence``). They pick aliases by different rules, so one can hold
+    support another does not. A product's ``below-source`` result counts, at any age (it
+    rests on bodies that were read), when it names a level above ``floor`` and the result
+    is of the state's own products. Of two results that show the same level, the newer
+    one's time."""
+    if cache is None:
+        return None
+    rs = rs or ruleset.load()
+    best = None
+    for state in (at_level(adv, level, claimed(adv, level, stated, rs, pin)), *also):
+        t = _Target(state)
+        held = cache["results"].get(t.key)
+        if held is None or set(held["products"]) != set(t.products):
+            continue
+        for p in held["products"].values():
+            if p["why"] == "below-source" and _RANK.get(p["source"], 0) > _RANK[floor]:
+                top = (_RANK[p["source"]], held["at"])
+                best = top if best is None or top > best else best
+    return None if best is None else (_LEVELS[best[0]], best[1])
+
+
+def allowed_at(adv, level: str, cache: dict | None, now: float, rs=None, stated=None, pin=None) -> int | None:
+    """When the result was read by which the sources allow lowering ``adv`` to ``level``
+    (ha3b): a fresh result that confirms it (``lowering``) or that rests on whole reads of
+    authorities giving no more (``whole``). None when the cache holds no such result. The
+    time is the start of the run that read it, by this machine's clock."""
+    if cache is None:
+        return None
+    rs = rs or ruleset.load()
+    if lowering(adv, level, cache, now, rs, stated, pin) is not True \
+            and lowering(adv, level, cache, now, rs, stated, pin, whole=True) is not True:
+        return None
+    held = cache["results"].get(_Target(at_level(adv, level, claimed(adv, level, stated, rs, pin))).key)
+    return None if held is None else held["at"]
 
 
 def _states(q, rng, first_patched) -> bool:
