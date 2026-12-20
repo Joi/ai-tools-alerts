@@ -664,9 +664,10 @@ def test_a_thread_under_a_repository_path_key_shows_on_every_released_reader(tmp
 
 @pytest.mark.parametrize("tag", RELEASED + ID_READERS + ("v0.7.0", "v0.8.5", "v0.8.6"))
 def test_a_thread_lowered_twice_shows_no_lower_on_a_released_reader(tmp_path, tag):
-    """z3bp: a second, lower relay-bot lowering. This reader keeps the level a lowering
-    reached while the lower one waits; no released reader shows less than it does. Nothing
-    has stood at a first pull, so this reader shows the root's level, as they do."""
+    """z3bp: a second, lower relay-bot lowering on the wire. At a first pull nothing has
+    stood, so this reader shows the root's level and no released reader shows less. What
+    this reader shows once a reply has stood is tested in tests/test_fallback.py; a released
+    reader's waits over successive checkpoints are not driven here."""
     m, now = mirror_now()
     t = now - 3600
     prev = advisory(id=SLASH, aliases=[GHSA], level="critical", posted_by="relay-bot")

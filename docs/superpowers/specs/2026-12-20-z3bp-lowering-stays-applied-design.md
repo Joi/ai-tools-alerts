@@ -310,6 +310,30 @@ fresheyes gpt-6.2-sol high, run 20261220-173007-e88774, on snapshot 08c1a2a3, re
 | S: the mirror can show the lower channel copy | Fixed: point 11, tested. |
 | S: the snapshot commit's subject | Rebutted: a dangling commit made for the review, on no branch and never pushed. |
 
+### Code review of Part 2, 2026-12-20
+
+Whole branch at b05d4a8. Independent: fresheyes gpt-6.2-sol high, run 20261220-202048-2e45b2: 5 BLOCKER, 3 SUBSTANTIVE, 1 COSMETIC.
+
+| Finding | Disposition |
+|---|---|
+| B: a withdrawal and a notice share the notice entry and its waits, and the other's cached contradiction is not read | Fixed: each keeps the other's question asked and counted as evidence (`cli._above`). |
+| B: a fresh `match` at high on the kept high question, read while the thread shows notice, is not counted | Rebutted: the window is 0.8.6's for any applied lowering. The reader that shows notice learns the source has risen when the notice state it shows is read again, and that result returns the thread to high. Counting `match` was built and taken out (the plan review's table). |
+| B: channel copies' memories still come down in the order of the threads | Fixed: one order, the lowest offer first. |
+| B: a confirmation of the newest offer lets a barred reply of a higher level keep its time | Fixed: the confirmation excuses a barred reply of the offer's own level only. No test: it needs a second poster key. |
+| B: one needed withdrawal puts every obsolete one on the must-list | Fixed, and again after the delta: the withdrawals are added and each is left out where the thread reads alike without it. Tested for an obsolete one and for one said again. |
+| S: a check built outside `_note_offers` has no times | Fixed: `_lowering_check` sets them. |
+| S: the refusal lines do not read the kept questions | Fixed: they read the evidence the memory is kept from. |
+| S: the compatibility fixture leaves out v0.7.0 to v0.8.6 and pulls once | Half fixed: it runs v0.7.0, v0.8.5 and v0.8.6 too. Successive checkpoints against a released reader need a harness that drives its CLI through several pulls; the inequality is tested at the replay (the reply 0.8.6 waits on) and at the pull's prune. |
+| C: `spec/wire.md` omits the third reply and words the clearing loosely | Fixed. |
+
+Delta of the fixes: fresheyes gpt-6.2-sol high, run 20261220-203107-d954fc, on b05d4a8..e59e7ac with the standing rebuttals: 3 findings it calls blocking, none of a rebuttal. Disposed of without a further pass.
+
+| Finding | Disposition |
+|---|---|
+| The highest offer first stops a notice allowed by the same run (one run, one time) | Fixed: the lowest offer first. A read that allows it allows the higher. |
+| A withdrawal's cached contradiction is under another key once a notice with no claim changes what the claims cover | Fixed: each kept question is read as evidence under both keys. |
+| A withdrawal said again is still put on the must-list | Fixed: left out where the thread reads alike without it; tested. |
+
 ### Delta review of the fixes
 
 fresheyes gpt-6.2-sol high, run 20261220-161633-7c0e8e, on 163bbd0..57be1e6 with the standing rebuttals: 0 BLOCKER, 6 SUBSTANTIVE, 1 COSMETIC. No rebuttal was overturned. Disposed of without a further pass.

@@ -959,7 +959,11 @@ def _note_offers(a, st: State, now, listed, check):
         return t.wide is not None and t.offered_by is not None and t.offered not in (None, pull.NONE)
 
     def evidence(t, wide) -> list:
-        return _evidence(t, wide, [_asked(a, st, t, level, wide) for level in _above(t)])
+        # each kept question as it is asked now and as it was asked before a reply changed what
+        # the thread's claims cover (``verify.claimed`` is part of the state's key): a result
+        # read under the other key is still what this machine read
+        return _evidence(t, wide, [x for level in _above(t) for x in (
+            _asked(a, st, t, level, wide), verify.at_level(wide, level, True), verify.at_level(wide, level, False))])
 
     def read(check, raw) -> dict:
         # The support this command's own source check returned (``_source_check``), whatever
@@ -1005,9 +1009,9 @@ def _note_offers(a, st: State, now, listed, check):
                 if seen is not None:
                     saw[t.root_id] = list(seen)
                     _join(mem, {t.root_id: seen})
-        # the come-downs in one order whatever the order of the threads: the offer that lowers
-        # least first, so a copy's lower offer comes down only by a read after that one too
-        for t in sorted(raw, key=lambda t: (-rank.get(_to(t) if offered(t) else None, 0), t.root_id)):
+        # the come-downs in one order whatever the order of the threads: the lowest offer first.
+        # A read that allows it allows every copy's higher offer, and one run's results carry one time.
+        for t in sorted(raw, key=lambda t: (rank.get(_to(t) if offered(t) else None, 0), t.root_id)):
             if not offered(t) or t.root_id in saw:
                 continue  # no relay bot's offer stands, or support is cached against it
             wide, to = pull.widest(t), _to(t)

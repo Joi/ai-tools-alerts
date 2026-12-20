@@ -269,3 +269,11 @@ def test_a_withdrawal_and_a_notice_keep_each_other_s_question_and_a_level_above_
     assert cli._above(thread(mirror)) == ["notice", "high"]  # the notice it is read as, and the level above
     lower(mirror, root, "notice", AT + 20)
     assert cli._above(thread(mirror)) == ["high", GONE]  # what was read against the withdrawal still counts
+
+
+def test_a_withdrawal_said_again_between_the_first_and_the_newest_word_stays_out_of_the_core(mirror):
+    root = bot_root(mirror)
+    w1 = withdraw(mirror, root)
+    w2 = withdraw(mirror, root, AT + 10)
+    n = lower(mirror, root, "notice", AT + 20)
+    assert _core(mirror, root) == {root["id"], w1["id"], n["id"]} and w2["id"] not in _core(mirror, root)
