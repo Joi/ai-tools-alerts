@@ -1,6 +1,6 @@
 # Run: z3bp-fallback-rule
 Instruction: Read TASK-ai-tools-alerts#z3bp.md in this worktree root, then run `kata show ai-tools-alerts#z3bp` and follow the brief and the dispatch rules (do-it, starting rung floored at medium; spec, plan and run manifest required; one independent whole-branch review before landing).
-Stage: verifying
+Stage: done (pull request 105; this record's own commit follows the gated head and changes this file only)
 Last reviewed: plan (with the spec's Part 2 and "Part 2 as built") 08c1a2a3c24cee29775de4d361bed9111d5b20be
 Rung: medium (start-floor medium: constraint-lens, BR2 REV1 NOV1 INT2 FC1 = 7, hard-trigger none; the dispatch floors it at medium too)
 Lens (every review pass carries it): "Nothing you build may wait for a person to act"; "No rollout"; "No wire, schema or ledger change"; "every released reader shows the level this reader shows or higher"; no host, tailnet, VM or home-path names and no personal email in any commit, PR text or run record.
@@ -43,3 +43,6 @@ code passes: 2
 - Skip-temptations: a dedicated test for the copies' come-down order was not written (no setup reproduces two results of different runs in the test verifier); said in the spec's table. Spec tests 8 (two keys), 9 and 10 (CLI half) are not built; said in the plan.
 - Reviewed heads: whole branch at b05d4a8; delta at e59e7ac. The commit after e59e7ac holds the delta's three fixes and had no further pass, by the rule.
 - The first full run of the suite failed one test (`tests/test_narrowing_cli.py`, a refused narrowing and the lowering's wait) with `match` counted as support; that is why it was taken out.
+- Gate: `scripts/test-gate.sh` in a clone of this branch alone (the shared clone's public scan reads other sessions' refs). Three runs: b05d4a8 passed (4484 passed, 1 skipped); e59e7ac failed one test, `tests/test_never_supported_cli.py::test_for_48_hours_after_a_rebuilt_record_nothing_shows_at_notice` (a thread with no lowering, timed off the machine's clock), while three gate runs shared the machine; 2077b9f, run alone, passed (4490 passed, 1 skipped). That test passed three times in a row on 2077b9f's code when run by itself. Read as sensitive to load, not shown to be; main at 8353413 was already merged in and had not moved at the last fetch.
+- Size: 1016 added lines with the plan, this record and the spec's tables; about 290 of code and 480 of tests. Over the 600-line guide; not split (kata comment on the issue).
+- Follow-ups: notes on ai-tools-alerts#189y (the release must install the mirror exporter and the poster) and ai-tools-alerts#nrwt (its prune is built here; two acceptance tests remain).
