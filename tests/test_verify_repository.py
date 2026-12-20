@@ -14,7 +14,7 @@ from aitools_alerts import ruleset, schema, verify
 from aitools_alerts.schema import Product, Source
 from mirror_helpers import advisory
 from test_verify import (CC, CVE, G1, G2, KEV_CC, NOW, REAL_FETCH, SENTINEL, FakeResponse, K, Net, adv, fake_connection,
-                         ghsa, go, gurl, net, one, res)
+                         ghsa, go, gurl, kev, net, one, res)
 
 CC_REPO = "anthropics/claude-code"
 AV_N = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
@@ -107,11 +107,11 @@ def test_only_a_404_from_the_database_asks_the_repository(tmp_path, answer):
     assert one(tmp_path, a) == ("unknown", "unread") and n.urls == [gurl(G1)]
 
 
-def test_an_alias_and_a_cve_first_id_ask_no_repository(tmp_path):
-    a = adv(id=CVE, aliases=[G1], level="critical")
-    n = net((verify.KEV_URL, KEV_CC), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+def test_an_id_a_first_response_names_asks_no_repository(tmp_path):
+    a = adv()
+    n = net((gurl(G1), ghsa(cve=None, identifiers=[{"type": "GHSA", "value": G2}])), (rurl(CC_REPO, G2), repo_adv(G2)))
     go(tmp_path, [a], n)
-    assert repo_calls(n) == [] and set(n.urls) == {verify.KEV_URL, gurl(G1)}
+    assert repo_calls(n) == [] and n.urls == [gurl(G1), gurl(G2)]
 
 
 def test_a_product_with_no_repository_asks_none(tmp_path):
@@ -331,9 +331,10 @@ def _order(n):
 
 @pytest.mark.parametrize("ghsa_level, want", [("critical", "ghsa"), ("notice", "cve")])
 def test_a_repository_answer_changes_nothing_for_a_thread_that_lists_the_id_as_an_alias(tmp_path, ghsa_level, want):
-    """Criterion 6 and 7: an alias is judged by the database's answer alone, whichever of
+    """19tb's criterion 6 and 7, as 92pz leaves them: a thread KEV settles has the result
+    it had, whatever a repository answered for an alias the database lacks and whichever of
     the two threads the run reads first, and the cache holds what a run with no repository
-    answer holds."""
+    answer holds: nothing a repository said is stored for an alias either."""
     first = adv(title="g", level=ghsa_level)  # G1 as a first id: the repository answers for it
     second = adv(id=CVE, aliases=[G1], level="high", title="c")  # G1 as an alias the database lacks
     (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
@@ -552,3 +553,299 @@ def test_the_poster_and_the_member_agree_on_the_live_threads():
         asked.append(found)
         reader = sources.Reader(fetch)  # a run's share of requests is not the subject here
     assert len(asked) == 12 and asked.count("high") == 7 and asked.count("notice") == 5
+
+
+
+# ------------------------------------------------------------------ ai-tools-alerts#92pz: an alias beside a CVE first id
+
+def cve_thread(level="high", aliases=(G1,), **kw):
+    return adv(id=CVE, aliases=list(aliases), level=level, **kw)
+
+
+def test_which_ids_a_repository_is_asked_for():
+    one_repo, two, three = (CC_REPO,), ("docker/cli", "moby/moby"), ("a/a", "b/b", "c/c")
+    g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "2345"]
+    assert verify.repo_asks(G1, [CVE, G2], one_repo) == (G1,)  # a GHSA first id: itself, as 19tb
+    assert verify.repo_asks(CVE, [G1], one_repo) == (G1,)
+    assert verify.repo_asks(CVE, g[:3], one_repo) == tuple(g[:3]) and verify.repo_asks(CVE, g, one_repo) == ()
+    assert verify.repo_asks(CVE, [G1, "MAL-2026-1", "CVE-2026-2"], one_repo) == (G1,)  # only a GHSA id has an entry
+    assert verify.repo_asks(CVE, g[:3] + ["MAL-2026-1"], one_repo) == ()  # four advisory aliases: none
+    assert verify.repo_asks(CVE, g[:2], two) == tuple(g[:2]) and verify.repo_asks(CVE, g[:3], two) == ()
+    assert verify.repo_asks(CVE, g[:1], three) == tuple(g[:1]) and verify.repo_asks(CVE, g[:2], three) == ()
+    assert verify.repo_asks(CVE, [G1], ()) == () and verify.repo_asks("MAL-2026-1", [G1], one_repo) == ()
+    assert verify.repo_asks(None, [G1], one_repo) == () and verify.repo_asks(CVE, [G1, G1, CVE], one_repo) == (G1,)
+
+
+def test_the_vendor_s_entry_ties_its_advisory_to_the_cve(tmp_path):
+    """Acceptance: a CVE CISA does not list, an alias the database lacks, and the vendor's
+    own entry for that alias, which names the CVE and whose fields give high."""
+    a = cve_thread()
+    n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match")
+    assert n.urls == [verify.KEV_URL, gurl(G1), rurl(CC_REPO, G1)]
+    cache = verify.load(tmp_path)
+    assert G1 not in cache["sources"] and cache["tried"][G1] == [NOW, "absent"]  # nothing of the entry is stored
+    assert SENTINEL not in (tmp_path / verify.FILE).read_text()
+    go(tmp_path, [a], n, now=NOW + 3600)
+    assert len(n.urls) == 3  # confirmed: not read again
+
+
+def test_the_cve_may_be_named_among_the_identifiers_alone(tmp_path):
+    a = cve_thread()
+    entry = repo_adv(cve_id=None, identifiers=[{"type": "GHSA", "value": G1}, {"type": "CVE", "value": CVE}])
+    go(tmp_path, [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), entry)))
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+@pytest.mark.parametrize("entry", [repo_adv(), repo_adv(cve="CVE-2026-7777"), repo_adv(cve_id=7, identifiers=CVE), 404,
+                                   repo_adv(cve=CVE, state="draft"), repo_adv(G2, cve=CVE)],
+                         ids=["no cve", "another cve", "cve_id no text", "404", "draft", "another advisory"])
+def test_an_entry_that_does_not_name_the_cve_ties_nothing(tmp_path, entry):
+    """The repository answered: what the check has is what it has with no repository."""
+    a = cve_thread()
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    go(tmp_path / "with", [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), entry)))
+    go(tmp_path / "without", [a], net((verify.KEV_URL, kev())))
+    assert one(tmp_path / "with", a) == ("unknown", "unauthoritative")
+    assert res(tmp_path / "with", a) == res(tmp_path / "without", a)
+
+
+@pytest.mark.parametrize("over", [dict(cve_id=7), dict(identifiers="x"), dict(identifiers=[7, {"value": 7}])])
+def test_a_ghsa_first_thread_reads_the_entry_whatever_it_says_of_a_cve(tmp_path, over):
+    """19tb's reading is what it was: the two fields that may name a CVE refuse nothing."""
+    a = adv()
+    go(tmp_path, [a], net((rurl(CC_REPO, G1), repo_adv(**over))))
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+def test_the_entry_adds_nothing_to_the_version_ranges_kept(tmp_path):
+    """swfe: what is kept for a narrowing and a fixed version is the first pass's."""
+    a = cve_thread()
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    go(tmp_path / "with", [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE))))
+    go(tmp_path / "without", [a], net((verify.KEV_URL, kev())))
+    kept, bare = (verify.load(tmp_path / d)["results"][verify.state_key(a)] for d in ("with", "without"))
+    assert one(tmp_path / "with", a) == ("confirmed", "match")
+    assert (kept["ranges"], kept["whole"]) == (bare["ranges"], bare["whole"]) == ({"Claude Code": []}, False)
+
+
+def test_an_alias_this_machine_does_not_count_for_the_cve_is_not_asked_for(tmp_path):
+    """nx25: eight other aliases fill the CVE's places. Another thread's request for the
+    same GHSA id, as its first id, makes it no alias of this one."""
+    fake = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "23456789"]
+    full = adv(id=CVE, aliases=fake, level="critical", title="full")
+    n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+    for hour in range(4):
+        go(tmp_path, [full], n, now=NOW + 3600 * hour)
+    other, own = cve_thread(title="other"), adv(title="own")
+    go(tmp_path, [full, other, own], n, now=NOW + 3600 * 4, wanted=[other, own])
+    assert G1 not in verify.load(tmp_path)["counted"][CVE] and repo_calls(n) == [rurl(CC_REPO, G1)]  # asked once, for ``own``
+    assert one(tmp_path, own) == ("confirmed", "match") and one(tmp_path, other)[0] == "unknown"
+
+
+def test_a_tied_entry_that_states_more_contradicts_and_one_that_states_less_confirms_nothing(tmp_path):
+    for i, (level, cwes, want) in enumerate([("notice", ("CWE-78",), ("contradicted", "below-source")),
+                                             ("high", (), ("unknown", "unauthoritative"))]):
+        a = cve_thread(level=level)
+        (tmp_path / str(i)).mkdir()
+        go(tmp_path / str(i), [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE, cwes=cwes))))
+        assert one(tmp_path / str(i), a) == want
+
+
+def test_a_thread_kev_confirms_keeps_its_result_whatever_the_repository_does(tmp_path):
+    for i, answer in enumerate([repo_adv(cve=CVE), 404, 500, TimeoutError()]):
+        a = cve_thread(level="critical")  # KEV lists it
+        n = net((verify.KEV_URL, KEV_CC), (rurl(CC_REPO, G1), answer))
+        (tmp_path / str(i)).mkdir()
+        go(tmp_path / str(i), [a], n)
+        assert one(tmp_path / str(i), a) == ("confirmed", "match") and repo_calls(n) == [rurl(CC_REPO, G1)]
+
+
+@pytest.mark.parametrize("answer", [500, 429, 403, 301, TimeoutError()])
+def test_an_entry_that_was_not_answered_leaves_the_thread_unread_and_it_is_asked_again(tmp_path, answer):
+    """Not confirmed without the entry, and the entry could tie the alias: the result is
+    not final. Unread is read again in the next run, not a day later."""
+    a = cve_thread()
+    n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), answer))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unread")
+    n.set(rurl(CC_REPO, G1), repo_adv(cve=CVE))
+    go(tmp_path, [a], n, now=NOW + 3600)
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+@pytest.mark.parametrize("part", [4, 5])  # the seconds are over before the pass, and at its first request
+def test_an_entry_the_run_s_seconds_did_not_reach_leaves_the_thread_unread(tmp_path, part):
+    a = cve_thread()
+    n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+    go(tmp_path, [a], n, clock=Clock(verify.RUN_SECONDS / part))  # KEV and the alias fit, nothing after them
+    assert repo_calls(n) == [] and one(tmp_path, a) == ("unknown", "unread")
+
+
+def test_a_thread_with_more_aliases_than_are_read_asks_no_repository(tmp_path):
+    g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "2345"]
+    a = cve_thread(aliases=g)
+    n = net((verify.KEV_URL, kev()), *((rurl(CC_REPO, i), repo_adv(i, cve=CVE)) for i in g))
+    go(tmp_path, [a], n)
+    assert repo_calls(n) == [] and one(tmp_path, a)[0] == "unknown"
+
+
+@pytest.mark.parametrize("other", [404, 500, TimeoutError()])
+def test_every_alias_the_database_lacks_is_asked_and_one_tie_is_enough(tmp_path, other):
+    """Support in hand is support, whatever the other alias's repository did: the poster
+    raises on it, and a member's check of the same answers confirms."""
+    a = cve_thread(aliases=[G1, G2])
+    n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), other), (rurl(CC_REPO, G2), repo_adv(G2, cve=CVE)))
+    go(tmp_path, [a], n)
+    assert sorted(repo_calls(n)) == sorted([rurl(CC_REPO, G1), rurl(CC_REPO, G2)])
+    assert one(tmp_path, a) == ("confirmed", "match")
+
+
+def test_an_alias_the_database_holds_asks_no_repository(tmp_path):
+    a = cve_thread()
+    n = net((verify.KEV_URL, kev()), (gurl(G1), ghsa(cve=CVE)), (rurl(CC_REPO, G1), repo_adv(cve=CVE, withdrawn_at="2026-11-02T00:00:00Z")))
+    go(tmp_path, [a], n)
+    assert repo_calls(n) == [] and one(tmp_path, a) == ("confirmed", "match")
+
+
+def test_every_thread_comes_first_in_the_second_pass(tmp_path):
+    """Five CVE-first threads that need two repository requests each. Three get no answer,
+    every run, and are read again every run. With a start that moved five places an hour
+    the pass would begin with the same thread for good and never reach the last two. The
+    order is drawn anew for each run, so within a day of hourly runs each has come first."""
+    cves = [f"CVE-2026-{9000 + i}" for i in range(5)]
+    ids = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "23456"]
+    advs = [adv(id=c, aliases=[g], level="notice", products=("Docker",), title=c) for c, g in zip(cves, ids)]
+    order = sorted(advs, key=verify.state_key)
+    n = net((verify.KEV_URL, kev()))
+    for a in order[:3]:
+        n.set(rurl("docker/cli", a.aliases[0]), TimeoutError()).set(rurl("moby/moby", a.aliases[0]), TimeoutError())
+    for a in order[3:]:
+        n.set(rurl("moby/moby", a.aliases[0]),
+              repo_adv(a.aliases[0], repo="moby/moby", pkgs=(("go", "github.com/moby/moby"),), cve=a.id))
+    for hour in range(24):
+        before = len(repo_calls(n))
+        go(tmp_path, advs, n, now=NOW + 3600 * hour)
+        assert len(repo_calls(n)) - before <= verify.MAX_REPO_FETCHES
+    assert [one(tmp_path, a, "Docker") for a in order[3:]] == [("confirmed", "match")] * 2
+    assert [one(tmp_path, a, "Docker") for a in order[:3]] == [("unknown", "unread")] * 3
+
+
+def test_a_withdrawn_entry_confirms_no_withdrawal(tmp_path):
+    """Support only. CISA lists the CVE under another product, so nothing supports this
+    one; the vendor's entry, withdrawn, names it. Judged with the entry the notice would
+    be ``confirmed``, why ``withdrawn``. The entry may not say so: the result is what the
+    database and the catalog gave."""
+    a = cve_thread(level="notice")
+    entry = repo_adv(cve=CVE, withdrawn_at="2026-11-02T00:00:00Z")
+    (tmp_path / "with").mkdir(), (tmp_path / "without").mkdir()
+    n = net((verify.KEV_URL, kev((CVE, "Cisco", "IOS XE"))), (rurl(CC_REPO, G1), entry))
+    go(tmp_path / "with", [a], n)
+    go(tmp_path / "without", [a], net((verify.KEV_URL, kev((CVE, "Cisco", "IOS XE")))))
+    assert repo_calls(n) == [rurl(CC_REPO, G1)]
+    assert one(tmp_path / "with", a) == one(tmp_path / "without", a) == ("contradicted", "unsupported")
+
+
+def test_the_entry_stands_for_an_alias_the_database_tied_and_now_lacks(tmp_path):
+    """The cache holds the alias as tied; the database then answers 404 for it. Without
+    the entry no read of this run stands for the tied alias and the thread is unread."""
+    a = cve_thread()
+    n = net((verify.KEV_URL, kev()), (gurl(G1), ghsa(cve=CVE)))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("confirmed", "match")
+    b = cve_thread(aliases=[G1, G2])  # another state of the thread: read at once
+    n.set(gurl(G1), 404)
+    go(tmp_path, [a, b], n, now=NOW + 3600)
+    assert one(tmp_path, b) == ("unknown", "unread") and verify._alias_state(verify.load(tmp_path), CVE, G1) == "tied"
+    n.set(rurl(CC_REPO, G1), repo_adv(cve=CVE))
+    go(tmp_path, [a, b], n, now=NOW + 7200)
+    assert one(tmp_path, b) == ("confirmed", "match")
+
+
+# ------------------------------------------------------------------ pyfd review: what the first review round found
+
+def test_more_cves_than_a_record_may_name_tie_nothing_and_refuse_no_reading(tmp_path):
+    """The entry's CVE fields are optional beside a GHSA first id (19tb): 51 of them, or
+    one repeated 51 times, leave that reading what it was. Beside a CVE first id 51
+    different CVEs tie nothing; one CVE repeated is one CVE."""
+    many_cves = [{"type": "CVE", "value": f"CVE-2026-{20000 + i}"} for i in range(51)]
+    same = [{"type": "CVE", "value": CVE}] * 51
+    for i, ids in enumerate([many_cves, same]):
+        (tmp_path / f"g{i}").mkdir()
+        a = adv()
+        go(tmp_path / f"g{i}", [a], net((rurl(CC_REPO, G1), repo_adv(identifiers=ids))))
+        assert one(tmp_path / f"g{i}", a) == ("confirmed", "match")
+    for i, (ids, want) in enumerate([(many_cves + [{"type": "CVE", "value": CVE}], ("unknown", "unauthoritative")),
+                                     (same, ("confirmed", "match"))]):
+        (tmp_path / f"c{i}").mkdir()
+        a = cve_thread()
+        go(tmp_path / f"c{i}", [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(identifiers=ids))))
+        assert one(tmp_path / f"c{i}", a) == want
+
+
+@pytest.mark.parametrize("answer", [500, 301, TimeoutError()])
+def test_a_contradiction_waits_for_the_entry_that_could_end_it(tmp_path, answer):
+    """Decided, and the same as a GHSA first id (19tb): while the repository that could tie
+    the alias gives no answer, "nothing supports this" is not known, so it is not said.
+    The thread is unread and asked again each run; the repository's answer settles it."""
+    a = cve_thread(level="notice")
+    n = net((verify.KEV_URL, kev((CVE, "Cisco", "IOS XE"))), (rurl(CC_REPO, G1), answer))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unread")
+    n.set(rurl(CC_REPO, G1), 404)
+    go(tmp_path, [a], n, now=NOW + 3600)
+    assert one(tmp_path, a) == ("contradicted", "unsupported")
+
+
+def test_an_answer_the_run_already_has_is_used_after_its_seconds_are_over(tmp_path):
+    """Two states of one thread share the alias and the repository. The first is answered
+    404 as the seconds run out; the second makes no request, and has that answer: its
+    result is the database's, not unread."""
+    a, b = cve_thread(title="one"), cve_thread(title="two", level="notice")
+    found = set()
+    for part in (4, 5, 6, 7, 8, 9, 10, 12):
+        d = tmp_path / str(part)
+        d.mkdir()
+        n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), 404))
+        go(d, [a, b], n, clock=Clock(verify.RUN_SECONDS / part))
+        if len(repo_calls(n)) == 1:
+            found.add(part)
+            assert "unread" not in (one(d, a)[1], one(d, b)[1])
+    assert found
+
+
+def test_a_thread_comes_first_whichever_threads_wait_beside_it(tmp_path):
+    """The threads that wait change from run to run. ``always`` takes four of the five
+    requests every hour and is never answered; ``sometimes`` is there on odd hours only and
+    needs two, so it is read only in an hour it comes first. A start counted from the
+    number waiting can give it the second place every time it waits; a place drawn for
+    each hour cannot."""
+    g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "234"]
+    always = adv(id="CVE-2026-9100", aliases=g[:2], level="notice", products=("Docker",), title="always")
+    filler = adv(id="CVE-2026-9101", aliases=g[:2], level="notice", products=("Docker",), title="filler")
+    sometimes = adv(id="CVE-2026-9102", aliases=g[2:], level="notice", products=("Docker",), title="sometimes")
+    n = net((verify.KEV_URL, kev()))
+    for i in g[:2]:
+        n.set(rurl("docker/cli", i), TimeoutError()).set(rurl("moby/moby", i), TimeoutError())
+    n.set(rurl("moby/moby", g[2]), repo_adv(g[2], repo="moby/moby", pkgs=(("go", "github.com/moby/moby"),),
+                                             cve="CVE-2026-9102"))
+    for hour in range(24):
+        go(tmp_path, [always, sometimes] if hour % 2 else [always, filler], n, now=NOW + 3600 * hour)
+    assert one(tmp_path, sometimes, "Docker") == ("confirmed", "match")
+
+
+def test_a_ghsa_first_thread_reads_an_answer_the_run_has_after_its_seconds_are_over(tmp_path):
+    """The same for a GHSA first id (19tb): a CVE-first thread's request got the entry;
+    the thread that leads with that id reads it though no request may be made now."""
+    a, b = adv(), cve_thread(level="notice")
+    found = set()
+    for part in (4, 5, 6, 7, 8, 9, 10, 12):
+        d = tmp_path / str(part)
+        d.mkdir()
+        n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+        go(d, [a, b], n, clock=Clock(verify.RUN_SECONDS / part))
+        if len(repo_calls(n)) == 1:
+            found.add(part)
+            assert one(d, a) == ("confirmed", "match") and one(d, b) == ("contradicted", "below-source")
+    assert found
