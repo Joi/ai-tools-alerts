@@ -29,11 +29,7 @@ What changed.
 
 What does not change. The page's prose sets no level in this pass, and nothing but a journaled root is written to the state. A read that fails, a 404 with no repository entry, a page that does not parse: the notice stays, and is read again when its turn comes. Cursor GHSA-9c7f-cw7v-hw39 stays a notice (eleven days old at first sight), and so does Hermes CVE-2026-153026 (a CVE first id, ai-tools-alerts#92pz). A notice composed more than a week after its publication and listed before this release counts as old, since its first sight is not on record. A notice that lists several advisories of one fix is not raised.
 
-## 0.8.7 — 2026-12-20
-
-Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
-
-The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.6.
+The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.7.
 
 What was missing. The poster publishes every in-scope advisory to a catalog channel, which the mirror serves as `catalog.json` (ai-tools-alerts#q03f). No reader used it: a member running a catalog product, or a channel product affected by a notice, was told nothing unless the advisory also became an alert.
 
@@ -54,6 +50,10 @@ A key that the manifest drops is a rollback boundary for the catalog: its entrie
 For members: copy the hook, the skill and the snippet again to get the note and the rule; the CLI alone already lists the matches in `check`.
 
 Not in this release: a signed checkpoint for the catalog, and a source check for catalog-only matches.
+
+## 0.8.7 — 2026-12-20
+
+Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
 
 The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
 
