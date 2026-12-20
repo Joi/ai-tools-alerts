@@ -9,7 +9,7 @@ import pytest
 from aitools_alerts import ruleset, verify
 from aitools_alerts.poster import sources
 
-from advisories import GH, OSV, Api, ghsa_json, osv_json
+from advisories import GH, OSV, REPOS, Api, ghsa_json, osv_json, repo_json
 
 G, G2, CVE, MAL = "GHSA-abcd-efgh-ijkl", "GHSA-mnop-qrst-uvwx", "CVE-2026-0001", "MAL-2026-1"
 
@@ -243,3 +243,95 @@ def test_what_is_remembered_is_capped_in_favour_of_this_runs_candidates(monkeypa
     assert sources.remembered(reversed(ids), ids[:2]) == ids  # all of them while they fit
     monkeypatch.setattr(sources, "MAX_SEEN", 5)
     assert sources.remembered(ids, [ids[8], ids[6], "GHSA-zzzz-zzzz-zzzz"]) == [*ids[:3], ids[6], ids[8]]
+
+
+# --- ai-tools-alerts#m50q: a vendor's own repository entry, where the database has none -------------
+
+R, R2 = "anthropics/claude-code", "example/other"
+
+
+def _url(repo, i=G):
+    return f"{REPOS}{repo}/security-advisories/{i}"
+
+
+def test_a_404_from_the_database_asks_the_products_repository():
+    api = Api()
+    api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    reader = sources.Reader(api)
+    r = reader.read(G, "rest", (R,))
+    fields = verify._repo_reading(repo_json(G, R, cve=CVE), G, R)
+    assert api.calls == [GH + G, _url(R)] and _url(R) == verify.repo_url(G, R)
+    assert r.source == "ghsa" and r.fields == fields and r.fields["type"] is None and r.fields["repository"] == R
+    assert r.names == () and r.lowers is False  # it names no other id and speaks for no other product
+    assert r.support["Claude Code"] == ["high", True, False] and reader.absent(G)
+
+
+@pytest.mark.parametrize("answer", [ghsa_json(G), 500, 403, 429, OSError("timed out"), b"{"], ids=lambda a: str(a)[:12])
+def test_only_a_404_asks_a_repository(answer):
+    api = Api(**{G: answer})
+    api.put_repo(R, G, repo_json(G, R, cwes=("CWE-506",)))
+    reader = sources.Reader(api)
+    r = reader.read(G, "rest", (R,))
+    assert api.calls == [GH + G] and not reader.absent(G)
+    assert (r is not None) == isinstance(answer, dict) and (r is None or r.fields["type"] == "reviewed")
+
+
+@pytest.mark.parametrize("answer", [
+    404, 500, OSError("timed out"), b"{", repo_json(G2, R), repo_json(G, R2), repo_json(G, R, state="draft"),
+    repo_json(G, R, packages=[("npm", "x", "< 1", "see the release notes")])], ids=lambda a: str(a)[:12])
+def test_a_repository_that_does_not_give_the_entry_is_unknown(answer):
+    api = Api()
+    api.put_repo(R, G, answer)
+    reader = sources.Reader(api)
+    assert reader.read(G, "rest", (R,)) is None and api.calls == [GH + G, _url(R)]
+    assert reader.read(G, "rest", (R,)) is None and len(api.calls) == 2  # once a run, as the database is
+
+
+def test_the_first_repository_that_answers_is_the_entry():
+    api = Api()
+    api.put_repo(R2, G, repo_json(G, R2))
+    reader = sources.Reader(api)
+    assert reader.read(G, "rest", (R, R2)).fields["repository"] == R2
+    assert api.calls == [GH + G, _url(R), _url(R2)]
+
+
+@pytest.mark.parametrize("repos", [(), ("a/a", "b/b", "c/c", "d/d"), [R], None, R])
+def test_no_repository_or_too_many_asks_none(repos):
+    api = Api()
+    api.put_repo(R, G, repo_json(G, R))
+    assert sources.Reader(api).read(G, "rest", repos) is None and api.calls == [GH + G]
+
+
+def test_only_a_ghsa_id_is_asked_of_a_repository():
+    api = Api()
+    reader = sources.Reader(api)
+    assert reader.read(MAL, "rest", (R,)) is None and api.calls == [OSV + MAL] and not reader.absent(MAL)
+
+
+@pytest.mark.parametrize("first", [(), (R,)])
+def test_a_read_without_repositories_never_returns_a_repository_entry(first):
+    api = Api()
+    api.put_repo(R, G, repo_json(G, R))
+    reader = sources.Reader(api)
+    got = [reader.read(G, "rest", repos) for repos in (first, (R,) if not first else (), first)]
+    assert [g is not None for g in got] == [bool(first), not first, bool(first)]
+    assert api.calls == [GH + G, _url(R)]  # the database once, the repository once, in either order
+
+
+def test_two_products_repositories_are_kept_apart():
+    api = Api()
+    api.put_repo(R2, G, repo_json(G, R2))
+    reader = sources.Reader(api)
+    assert reader.read(G, "rest", (R,)) is None
+    assert reader.read(G, "rest", (R2,)).fields["repository"] == R2
+    assert reader.read(G, "rest", (R,)) is None and api.calls == [GH + G, _url(R), _url(R2)]
+
+
+def test_a_repository_request_spends_the_lanes_share():
+    ids = [f"GHSA-aaaa-bbbb-ccc{c}" for c in "cfghjmpqrvwx"][:sources.LANE_READS]
+    api = Api()
+    reader = sources.Reader(api)
+    got = [reader.read(i, "admit", (R,)) for i in ids]
+    assert got == [None] * len(ids) and len(api.calls) == sources.LANE_READS  # two requests an id
+    assert reader.unread == set(ids[sources.LANE_READS // 2:])
+    assert reader.read(ids[-1], "rest", (R,)) is None and ids[-1] not in reader.unread  # another lane still asks

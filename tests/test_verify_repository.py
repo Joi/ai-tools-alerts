@@ -501,10 +501,54 @@ def test_a_state_asked_about_as_a_lowering_is_read_from_the_repository_too(tmp_p
 
 
 @pytest.mark.parametrize("eco", ["other", ""])  # GitHub's API gives Cursor's advisories both
-def test_a_cursor_notice_is_confirmed_from_cursor_s_own_repository(tmp_path, eco):
+def test_a_cursor_advisory_is_confirmed_from_cursor_s_own_repository(tmp_path, eco):
     """36r3: Cursor's advisories are repository advisories of cursor/cursor outside every
-    GitHub registry, which its global database does not hold; other:cursor is Cursor."""
-    a = adv(level="notice", products=("Cursor",))
+    GitHub registry, which its global database does not hold; other:cursor is Cursor.
+    m50q: the shape of GHSA-9c7f-cw7v-hw39, a signature not verified (CWE-347) with a
+    patched version, is high by ruleset 5; with no patched version it is a notice."""
+    a = adv(level="high", products=("Cursor",))
     n = net((rurl("cursor/cursor", G1), repo_adv(repo="cursor/cursor", pkgs=((eco, "Cursor"),), cwes=("CWE-347",))))
     go(tmp_path, [a], n)
     assert n.urls == [gurl(G1), rurl("cursor/cursor", G1)] and one(tmp_path, a, "Cursor") == ("confirmed", "match")
+    low = adv(level="notice", products=("Cursor",))
+    go(tmp_path, [low], n, recheck=[low], now=NOW + verify.RETRY_S)
+    assert one(tmp_path, low, "Cursor") == ("contradicted", "below-source")  # the notice of 12-15 would be said to be low
+
+
+@pytest.mark.parametrize("cwe, level", [("CWE-347", "notice"), ("CWE-352", "notice"), ("CWE-829", "notice")])
+def test_an_unpatched_or_undeclared_weakness_stays_a_notice(tmp_path, cwe, level):
+    a = adv(level="notice", products=("Cursor",))
+    patched = None if cwe == "CWE-347" else "9.9.9"
+    n = net((rurl("cursor/cursor", G1), repo_adv(repo="cursor/cursor", pkgs=(("other", "Cursor"),), cwes=(cwe,),
+                                                 patched=patched)))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a, "Cursor") == ("confirmed", "match")
+
+
+def test_the_poster_and_the_member_agree_on_the_live_threads():
+    """ai-tools-alerts#m50q: the poster reads the same entries, so it publishes no level a
+    member's check cannot find. Each side runs its own code: ``verify.run`` on the block,
+    ``recompute.support`` on the ledger thread through the poster's reader."""
+    from dataclasses import asdict
+
+    from aitools_alerts.poster import main, recompute, rules, sources
+    from aitools_alerts.poster.ledger import Entry
+
+    def fetch(url, etag, limit, timeout):
+        body = next((b for k, b in LIVE.items() if url == rurl(*k.split())), None)
+        return (404, None, b"") if body is None else (200, None, json.dumps(body).encode())
+    rs, reader, asked = ruleset.load(), sources.Reader(fetch), []
+    for key, name, fixed, result, _ in THREADS:
+        a = asdict(live_thread(key, name, fixed))
+        e = Entry(root_event_id="a" * 64, channel_ids={"feed": "a" * 64}, level="high", aliases=[key, *a["aliases"]],
+                  posted_at=1, last_change=1, scope=name, exploited=False, advisory=a, replies=[],
+                  root_fixed=fixed, floor="notice")
+        scope = rules.scope_named(name, former=True)
+        first, repos = recompute.lookup_id(key), main.Run._repos(name)
+        found = recompute.support(e, scope, None, rs, lambda i: reader.read(i, "rest", repos if i == first else ()))[0]
+        assert found != ruleset.NONE and not reader.unread, key  # the entry was read, not skipped
+        assert (found == "high") == (result == "confirmed"), (key, found)
+        assert result == "confirmed" or found == "notice"
+        asked.append(found)
+        reader = sources.Reader(fetch)  # a run's share of requests is not the subject here
+    assert len(asked) == 12 and asked.count("high") == 7 and asked.count("notice") == 5
