@@ -168,6 +168,22 @@ Each copy is its own thread with its own entries, waits and memory. When their l
 13. Signer: the checkpoint of a withdrawn-then-level thread.
 14. `tests/test_wire_compat.py`: a feed with two lowerings; every released reader shows the level this reader shows or higher.
 
+### Part 2 as built (its own run, 2026-12-20)
+
+Part 1 changed after this section was reviewed: the memory is shared by channel copies and refuses inside `cli._Check`. Four points of Part 2 are settled against the code as it landed; where they differ from the text above, these govern.
+
+1. **One field.** `Thread` gains `lows` in place of `fallbacks`: `((level, (reply ids)), ...)`, lowest level first, every entry for notice and high that the replay holds while a relay bot's word stands. The entries below the bot's newest word are removed as it is said, so `lows` is exactly `pull.unchecked(t)`: the offer's entry first when the offer is a level, then the levels above it. The entry for `withdrawn` is kept in the replay only (it gives `offered_by`); a withdrawal applies nothing by standing.
+2. **The check is told whose lowering it is asked about** (the note on the issue from Part 1's delta review). `cli._Check` answers a question in two ways: called, it holds a confirmation back where the memory refuses (as since Part 1); `check.plain(...)` is the cached answer alone. `pull._level_standing` asks `plain` when the offer is a curator's (`offered_by` is None) and for a hold's own question, and the held-back answer only for a relay bot's offer. A check without `plain` (a test's function) is asked as before. So the memory of one channel copy's relay-bot lowering no longer holds a curator's lowering on another copy.
+3. **The memory reaches `pull.standing` through the check.** `check.floor_of(widest state)` gives the level the memory holds, or None. An entry below it does not apply, whatever `since` holds (the CLI also leaves its replies out of `since` and pins their times, so the wait starts when the refusal ends). When `said` is False and the check has no memory, or its memory holds nothing for the thread, no entry applies. When `said` is False and the memory holds a level, the entries at or above that level apply by standing, and never the offer's own entry.
+4. **`pull` alone** (test 5, second half) is built here, in the form ai-tools-alerts#nrwt specifies: `pull.fetch`, under the state lock it already holds, drops from the record of waits every reply the accepted checkpoint does not list with its root, and saves the record before it stores the checkpoint. The first plan left it to #nrwt; the plan review showed that a kept level would then stand by a reply's old time where 0.8.6 shows the widest level.
+5. **A third witness for the lowest level.** The replay also keeps the first reply of the bot's newest word as it was said again and again (`_Hold.run`), which is the one reply a reader to 0.8.6 waits on, and lists it in the lowest entry of `lows` between the first and the newest. So wherever that reader has finished a wait, this one has too. Three ids at most for the lowest level, two for the other.
+6. **Evidence against a level that stood.** The question of each higher level the relay bot named stays asked (the same ids: no request more), and its cached result is evidence beside the others: support it shows refuses that level. It confirms nothing. A cached confirmation of the alert at its widest level (`match`) is not counted: see the plan review below.
+7. **Channel copies with different offers.** In `_note_offers` the support of every thread is read before any memory comes down, and a memory does not come down in a command that read support against any copy of the same widest state. The order of the threads decides nothing.
+8. **A curator's lowering beside a memory.** `check.plain` confirms a curator's lowering below what the memory holds only by a result read after the memory's time (`_Check.at`, the latest of the copies' entries; a memory with no time, from a record written before Part 1, is never passed). An older answer, still fresh, confirms nothing against a newer read.
+9. **A reply two levels rest on.** The record holds one time per reply. A reply that is a witness of a level the memory refuses is held with that level (its time is set to the checkpoint's at each run), also where a higher level the memory allows rests on it: that level then stands only by its other reply. Too high, the safe side; it ends 72 hours after the refusal does, or when the other reply is listed.
+10. **The signer's core** takes a thread's withdrawals only when a reader does not build the same thread without them, so a withdrawal a later raise made obsolete is not added to the must-list.
+11. **The mirror's row** of two channel copies takes the higher level also when the higher copy has no lowering pending at all.
+
 ## The eleven findings
 
 | # | Finding | Answer |
@@ -276,6 +292,47 @@ Whole branch at 163bbd0. Independent: fresheyes gpt-6.2-sol high, run 20261220-1
 | S: two assertions miss what they claim | Fixed: the no-checkpoint test runs with no usable checkpoint under the lock too; the withdrawal test asserts `refusals`. |
 | S: the plan's gate cannot run from the shared clone | Fixed: the plan names the single-branch clone. |
 | S (same-model): `support` gave the time of the highest result, not the newest | Fixed: the newest time among every result that shows support. |
+
+### Plan review of Part 2, 2026-12-20
+
+fresheyes gpt-6.2-sol high, run 20261220-173007-e88774, on snapshot 08c1a2a3, read the plan with "Part 2" and the first four points of "Part 2 as built": 8 BLOCKER, 2 SUBSTANTIVE. Points 4 to 11 of "Part 2 as built" are the answers.
+
+| Finding | Disposition |
+|---|---|
+| B: a channel copy can show high while its own check still says critical (copies with different offers, the order of the threads) | Fixed: point 7. No test reproduces the old order going wrong: it needs two cached results from different runs, and one run of the test verifier replaces both. |
+| B: evidence misses a cached confirmation at the widest level, and support cached for the former lowering question | The second half fixed: point 6. The first half rebutted, after it was built and taken out: a result that confirmed the alert at critical was read while the thread showed critical, before the lowering this reader is judging, and says nothing of the sources since; the relay bot lowers because they changed. Counted at any age it would refuse every ordinary lowering of a thread this machine had confirmed, until a later read, and for good where the source can no longer be read (an advisory taken down): the 72-hour rule for a lowering nobody can check (ai-tools-alerts#tavj) would end for exactly those threads. It is main's rule for a thread lowered once, unchanged. |
+| B: leaving the `pull`-only omission to #nrwt lets a kept level stand across a broken wait | Fixed: point 4, with a test through `pull` alone. |
+| B: first and newest alone can wait where 0.8.6 has finished (withdrawal, notice, notice again, the withdrawal omitted) | Fixed: point 5, with that case as a test. The compatibility fixture still pulls once; the inequality over successive checkpoints is tested at the replay and the standing rule, not against each released reader. |
+| B: a refusal at notice stops a high wait that rests on the same reply | Specified, not changed: point 9. One time per reply is the record's format, and the outcome is the higher level. |
+| B: `plain` can confirm a curator's lowering from an answer older than the memory | Fixed: point 8, tested. |
+| B: two standing tests could not pass as written | Fixed: the omission test uses a level said twice; `waiting` is not set for a level the memory refuses, with a record that holds its reply. |
+| B: every historical withdrawal on the must-list can stop signing | Fixed: point 10, tested with an ignorable reply left out and an obsolete withdrawal left out. |
+| S: the mirror can show the lower channel copy | Fixed: point 11, tested. |
+| S: the snapshot commit's subject | Rebutted: a dangling commit made for the review, on no branch and never pushed. |
+
+### Code review of Part 2, 2026-12-20
+
+Whole branch at b05d4a8. Independent: fresheyes gpt-6.2-sol high, run 20261220-202048-2e45b2: 5 BLOCKER, 3 SUBSTANTIVE, 1 COSMETIC.
+
+| Finding | Disposition |
+|---|---|
+| B: a withdrawal and a notice share the notice entry and its waits, and the other's cached contradiction is not read | Fixed: each keeps the other's question asked and counted as evidence (`cli._above`). |
+| B: a fresh `match` at high on the kept high question, read while the thread shows notice, is not counted | Rebutted: the window is 0.8.6's for any applied lowering. The reader that shows notice learns the source has risen when the notice state it shows is read again, and that result returns the thread to high. Counting `match` was built and taken out (the plan review's table). |
+| B: channel copies' memories still come down in the order of the threads | Fixed: one order, the lowest offer first. |
+| B: a confirmation of the newest offer lets a barred reply of a higher level keep its time | Fixed: the confirmation excuses a barred reply of the offer's own level only. No test: it needs a second poster key. |
+| B: one needed withdrawal puts every obsolete one on the must-list | Fixed, and again after the delta: the withdrawals are added and each is left out where the thread reads alike without it. Tested for an obsolete one and for one said again. |
+| S: a check built outside `_note_offers` has no times | Fixed: `_lowering_check` sets them. |
+| S: the refusal lines do not read the kept questions | Fixed: they read the evidence the memory is kept from. |
+| S: the compatibility fixture leaves out v0.7.0 to v0.8.6 and pulls once | Half fixed: it runs v0.7.0, v0.8.5 and v0.8.6 too. Successive checkpoints against a released reader need a harness that drives its CLI through several pulls; the inequality is tested at the replay (the reply 0.8.6 waits on) and at the pull's prune. |
+| C: `spec/wire.md` omits the third reply and words the clearing loosely | Fixed. |
+
+Delta of the fixes: fresheyes gpt-6.2-sol high, run 20261220-203107-d954fc, on b05d4a8..e59e7ac with the standing rebuttals: 3 findings it calls blocking, none of a rebuttal. Disposed of without a further pass.
+
+| Finding | Disposition |
+|---|---|
+| The highest offer first stops a notice allowed by the same run (one run, one time) | Fixed: the lowest offer first. A read that allows it allows the higher. |
+| A withdrawal's cached contradiction is under another key once a notice with no claim changes what the claims cover | Fixed: each kept question is read as evidence under both keys. |
+| A withdrawal said again is still put on the must-list | Fixed: left out where the thread reads alike without it; tested. |
 
 ### Delta review of the fixes
 

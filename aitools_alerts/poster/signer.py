@@ -317,7 +317,24 @@ def _core(events, key, m, old: bool) -> list:
     if old(core.values()):
         newest = max(events, key=lambda e: (e["created_at"], e["id"]))
         core[newest["id"]] = newest
-    return list(core.values()) if _reads_alike(list(core.values()), events, m) else slim(events, m)
+    if _reads_alike(list(core.values()), events, m):
+        return list(core.values())
+    # z3bp: a withdrawal names no level, and a reader keeps its reply as the first word of
+    # the levels above it (``pull._Hold.word``). Taken only when the thread does not read
+    # alike without them: a withdrawal a later raise made obsolete is still left out.
+    # Then each is left out again where the thread still reads alike without it: one a raise
+    # made obsolete, or one said again between the first and the newest, is not put on the
+    # must-list beside those that count.
+    gone = [e for e in replies if e["id"] not in core and manifest.role_of(m, e["pubkey"]) != "curator"
+            and pull.wire.is_withdrawal(pull._patch(e["content"]) or {})]
+    core.update((e["id"], e) for e in gone)
+    if not gone or not _reads_alike(list(core.values()), events, m):
+        return slim(events, m)
+    for e in gone:
+        rest = [x for x in core.values() if x["id"] != e["id"]]
+        if _reads_alike(rest, events, m):
+            del core[e["id"]]
+    return list(core.values())
 
 
 def lapsed(events, m, now: int, channels=None) -> set:

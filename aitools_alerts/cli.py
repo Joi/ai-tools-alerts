@@ -331,6 +331,9 @@ def _matches(a, st: State) -> tuple[list, list]:
     # "not verified" for an hour after the narrowing applied
     a.asked += [(x, id(w) in here) for t, w in wide if t.narrowed is not None
                 for x in (w, replace(t.wide, products=list(t.narrowed)))]
+    # z3bp: the question of each higher level the relay bot named stays asked (the same ids: no
+    # request more). Its result confirms nothing; support it shows refuses that level (``_evidence``)
+    a.asked += [(_asked(a, st, t, level, w), id(w) in here) for t, w in wide for level in _above(t)]
     # ha3b: while a refusal of the lowering is remembered, the lowered states stay asked about
     a.asked += [(x, id(w) in here) for t, w in wide
                 if t.root_id in st.refusals and t.offered not in (None, pull.NONE) for x in _lowered(t, w)]
@@ -735,10 +738,12 @@ def _to(t) -> str:
 
 
 def _unapplied(t, floors: dict) -> bool:
-    """A standing thread (``pull.standing``) shows its widest level because this machine's
-    memory refuses its lowering, and the check's own answer did not mark it refused."""
+    """A standing thread (``pull.standing``) shows its widest level, or a higher level the
+    relay bot named before (z3bp), because this machine's memory refuses its lowering, and
+    the check's own answer did not mark it refused."""
+    above = {level for level, _ in pull.unchecked(t)[1:]} if t.wide is not None else set()
     return (t.refused is None and t.held_until is None and not t.retracted and t.wide is not None
-            and t.adv.level == t.wide.level and _refuses(t, floors))
+            and (t.adv.level == t.wide.level or t.adv.level in above) and _refuses(t, floors))
 
 
 def _bases(t, wide) -> tuple:
@@ -749,22 +754,40 @@ def _bases(t, wide) -> tuple:
 
 def _lowered(t, wide) -> list:
     """The thread's states at the level its offer brings it to, as this reader would judge
-    and show it once lowered (ha3b): each of ``_bases``. While a
+    and show it once lowered (ha3b): each of ``_bases``. And at every higher level the
+    relay bot named that the thread can stand at meanwhile (z3bp, ``pull.unchecked``):
+    support read for the alert as shown at one of them refuses that level too. While a
     refusal is remembered the sources stay asked about them (``_matches``), so what
     refused the lowering is read again and the memory ends on a read, not on a result
     that dropped out of the cache."""
     out: dict = {}
-    for base in _bases(t, wide) if _to(t) in pull._RANK else ():
-        x = replace(base, level=_to(t))
-        out.setdefault(verify.state_key(x), x)
+    for level in dict.fromkeys((_to(t), *(level for level, _ in pull.unchecked(t)))):
+        for base in _bases(t, wide) if level in pull._RANK else ():
+            x = replace(base, level=level)
+            out.setdefault(verify.state_key(x), x)
     return list(out.values())
 
 
-def _evidence(t, wide) -> list:
+def _above(t) -> list:
+    """The other questions a relay-bot thread's kept levels rest on (z3bp), beside its
+    offer's own: each level the relay bot named above its newest word, which the thread
+    can stand at while that word waits or is refused (``pull.unchecked``). And, since a
+    withdrawal and a notice share the notice entry and its replies' waits, the other of
+    the two: notice for a withdrawal, the withdrawal for a notice. What one of them read
+    against the thread must not be lost when the bot says the other."""
+    levels = [level for level, _ in pull.unchecked(t)]
+    out = [level for level in levels if level != t.offered]
+    if "notice" in levels and t.offered != pull.WITHDRAWN:
+        out.append(pull.WITHDRAWN)
+    return out
+
+
+def _evidence(t, wide, asked=()) -> list:
     """The states whose cached results can show support against the thread's lowering,
     beside the lowering's own question: ``_lowered``, and the thread as it is judged and
-    shown now."""
-    out = {verify.state_key(x): x for x in _lowered(t, wide)}
+    shown now. ``asked``: the questions of the levels of ``_above`` (z3bp), which were the
+    lowering's own while the relay bot's word was that level."""
+    out = {verify.state_key(x): x for x in (*_lowered(t, wide), *asked)}
     for base in _bases(t, wide):
         out.setdefault(verify.state_key(base), base)
     return list(out.values())
@@ -794,6 +817,23 @@ def _floors(raw, refusals: dict, legacy=()) -> dict:
     return {key: level for key, level in out.items() if key in offered}
 
 
+def _floor_times(raw, refusals: dict, legacy=()) -> dict:
+    """{``verify.state_key`` of a thread's widest state: the latest time of the memory its
+    channel copies hold} (``State.refusals``). A state whose memory has no time (a root id
+    of a record written before ha3b, ``legacy``) has no entry: nothing read counts as later."""
+    out: dict = {}
+    never = set()
+    for t in raw:
+        if t.wide is None:
+            continue
+        key, e = verify.state_key(pull.widest(t)), refusals.get(t.root_id)
+        if e is not None:
+            out[key] = max(out.get(key, e[1]), e[1])
+        elif t.root_id in legacy:
+            never.add(key)
+    return {key: at for key, at in out.items() if key not in never}
+
+
 def _refuses(t, floors: dict) -> bool:
     """This machine's memory refuses the thread's standing relay-bot lowering (ha3b): the
     support it read (``_floors``, so a channel copy's counts) is above the level the offer
@@ -802,6 +842,25 @@ def _refuses(t, floors: dict) -> bool:
         return False
     level = floors.get(verify.state_key(pull.widest(t)))
     return level is not None and pull._RANK.get(_to(t), 0) < pull._RANK[level]
+
+
+def _held_back(t, floors: dict) -> list:
+    """The replies of the levels the relay bot named for this thread (``pull.unchecked``)
+    that this machine's memory refuses (z3bp): every level below the support it read. No
+    wait of theirs runs, each level by itself: a level at or above the support still stands
+    by its own replies."""
+    if t.wide is None or t.offered_by is None:
+        return []
+    level = floors.get(verify.state_key(pull.widest(t)))
+    return [i for low, replies in pull.unchecked(t)
+            if level is not None and pull._RANK[low] < pull._RANK[level] for i in replies]
+
+
+def _waits(t) -> list:
+    """Every relay-bot reply a wait of this thread's level rests on: its offer's, and those
+    of the levels the relay bot named (``pull.unchecked``)."""
+    return list(dict.fromkeys(i for i in (t.offered_by, *(i for _, replies in pull.unchecked(t) for i in replies))
+                              if i is not None))
 
 
 def _join(mem: dict, more: dict) -> dict:
@@ -899,6 +958,13 @@ def _note_offers(a, st: State, now, listed, check):
     def offered(t) -> bool:
         return t.wide is not None and t.offered_by is not None and t.offered not in (None, pull.NONE)
 
+    def evidence(t, wide) -> list:
+        # each kept question as it is asked now and as it was asked before a reply changed what
+        # the thread's claims cover (``verify.claimed`` is part of the state's key): a result
+        # read under the other key is still what this machine read
+        return _evidence(t, wide, [x for level in _above(t) for x in (
+            _asked(a, st, t, level, wide), verify.at_level(wide, level, True), verify.at_level(wide, level, False))])
+
     def read(check, raw) -> dict:
         # The support this command's own source check returned (``_source_check``), whatever
         # is on disk by now: the write may have failed, or another command's run replaced it.
@@ -907,7 +973,7 @@ def _note_offers(a, st: State, now, listed, check):
             return {}
         mine = _Check(got, check.rs, check.pin)
         return {t.root_id: list(seen) for t in raw if offered(t) and (seen := mine.support(
-            pull.widest(t), t.offered, t.stated, _to(t), _evidence(t, pull.widest(t)))) is not None}
+            pull.widest(t), t.offered, t.stated, _to(t), evidence(t, pull.widest(t)))) is not None}
 
     def step(check, raw, now, listed, seed=None) -> tuple[dict, set, dict, dict]:
         want = pull.offers(raw, st.lowerings, now, listed)
@@ -936,17 +1002,25 @@ def _note_offers(a, st: State, now, listed, check):
         for t in raw:
             if t.wide is not None:
                 copies.setdefault(verify.state_key(pull.widest(t)), []).append(t.root_id)
-        for t in raw:
-            if not offered(t):
-                continue  # no relay bot's offer stands
+        for t in raw:  # the support of every thread first: the order of the threads decides nothing
+            if offered(t) and check is not None:
+                wide = pull.widest(t)
+                seen = check.support(wide, t.offered, t.stated, _to(t), evidence(t, wide))
+                if seen is not None:
+                    saw[t.root_id] = list(seen)
+                    _join(mem, {t.root_id: seen})
+        # the come-downs in one order whatever the order of the threads: the lowest offer first.
+        # A read that allows it allows every copy's higher offer, and one run's results carry one time.
+        for t in sorted(raw, key=lambda t: (rank.get(_to(t) if offered(t) else None, 0), t.root_id)):
+            if not offered(t) or t.root_id in saw:
+                continue  # no relay bot's offer stands, or support is cached against it
             wide, to = pull.widest(t), _to(t)
-            seen = check.support(wide, t.offered, t.stated, to, _evidence(t, wide)) if check is not None else None
-            if seen is not None:
-                saw[t.root_id] = list(seen)
-                _join(mem, {t.root_id: seen})
-                continue
             group = [r for r in copies[verify.state_key(wide)] if r in mem]
             if not group or not under or check is None:
+                continue
+            # z3bp: channel copies can hold different offers. Support cached against one copy's
+            # (read by this command) holds the memory of all: no other copy's answer brings it down.
+            if any(r in saw for r in copies[verify.state_key(wide)]):
                 continue
             level, since = max((mem[r][0] for r in group), key=rank.get), max(mem[r][1] for r in group)
             at = check.allowed_at(wide, t.offered, t.stated) if rank.get(to, 0) < rank[level] else None
@@ -963,10 +1037,27 @@ def _note_offers(a, st: State, now, listed, check):
             check.floor = floors  # what the threads are then shown by
         if under:
             for t in raw:
-                if offered(t) and t.offered_by in want and (_refuses(t, before) or _refuses(t, floors) or (
-                        barred(t, t.offered_by) and (check is None or check(pull.widest(t), t.offered, t.stated) is not True))):
-                    # the 72 hours start when the refusal ends, and when the probation does
-                    want[t.offered_by] = int(now)
+                if not offered(t):
+                    continue
+                # z3bp: per reply, each level by itself: what the memory refuses, before or now
+                held = {*_held_back(t, before), *_held_back(t, floors)}
+                if _refuses(t, before) or _refuses(t, floors):
+                    held.add(t.offered_by)
+                sure = None  # the offer is confirmed: asked once, and only for a barred reply
+                # a confirmation is of the offer: it excuses a barred reply of the offer's own
+                # level and of no other, since no check confirms a higher level
+                own = {t.offered_by, *(pull.unchecked(t)[0][1] if pull.unchecked(t) else ())}
+                for i in _waits(t):
+                    if i not in want:
+                        continue
+                    if i not in held and barred(t, i):
+                        if sure is None and i in own:
+                            sure = check is not None and check(pull.widest(t), t.offered, t.stated) is True
+                        if i not in own or not sure:
+                            held.add(i)
+                    if i in held:
+                        # the 72 hours start when the refusal ends, and when the probation does
+                        want[i] = int(now)
             for t in raw:
                 if t.narrowed_by in want:
                     key, mark, wide = pull.narrow_key(t.root_id, t.narrowed), pull.narrow_key(t.root_id), pull.widest(t)
@@ -1011,12 +1102,13 @@ def _note_offers(a, st: State, now, listed, check):
     if _min_cli(a, st) is not None or _ruleset_outdated(a, st) is not None:
         return None
     if check is not None:  # the memory as it stands now, whichever step computed it
-        check.floor = _floors(a.raw, st.refusals, st.refused)
+        check.floor, check.at = _floors(a.raw, st.refusals, st.refused), _floor_times(a.raw, st.refusals, st.refused)
     floors = _floors(a.raw, st.refusals, st.refused)
     held = {t.offered_by for t in a.raw if _refuses(t, floors)}
+    held |= {i for t in a.raw for i in _held_back(t, floors)}  # z3bp: each level the memory refuses
     held |= {t.narrowed_by for t in a.raw if _narrow_refused(t, st)}
     # cftg: no wait of a key on probation runs; only this machine's confirmation applies its word
-    held |= {i for t in a.raw for i in (t.offered_by, t.narrowed_by) if barred(t, i)}
+    held |= {i for t in a.raw for i in (t.narrowed_by, *_waits(t)) if barred(t, i)}
     return {i: at for i, at in st.lowerings.items() if i not in held}
 
 
@@ -1028,6 +1120,7 @@ class _Check:
         # ha3b: per widest state (``verify.state_key``), the level this machine's memory of a
         # refusal holds (``_floors``): no cached answer confirms a lowering below it
         self.floor: dict = dict(floor or {})
+        self.at: dict = {}  # per widest state, the time of that memory (``_floor_times``); none: never passed
 
     def __call__(self, adv, level, stated=()):
         said = verify.lowering(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
@@ -1036,6 +1129,25 @@ class _Check:
         if said is True and held is not None and pull._RANK.get(to, 0) < pull._RANK[held]:
             return None  # the memory refuses it: ``_note_offers`` ends that, on a later read
         return said
+
+    def plain(self, adv, level, stated=()):
+        """What a curator's lowering is judged by (``pull.standing``): the memory is of what
+        a relay bot may lower, and does not hold a curator's word for good. A confirmation
+        counts beside a memory that holds more only when it was read after the memory's
+        support (``at``): an older answer, still fresh, confirms nothing against a newer read."""
+        said = verify.lowering(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
+        key = verify.state_key(adv)
+        held = self.floor.get(key)
+        if said is True and held is not None and pull._RANK.get(level, 0) < pull._RANK[held]:
+            read = self.allowed_at(adv, level, stated)
+            if read is None or not read > self.at.get(key, float("inf")):
+                return None
+        return said
+
+    def floor_of(self, adv):
+        """The level this machine's memory of a refusal holds for the widest state ``adv``,
+        or None (z3bp): ``pull.standing`` applies no relay-bot level below it."""
+        return self.floor.get(verify.state_key(adv))
 
     def allowed_at(self, adv, level, stated=()):
         return verify.allowed_at(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
@@ -1061,7 +1173,9 @@ def _lowering_check(a, st: State):
         cache, rs = _cache(a, st, s), ruleset.load()
     except Exception:  # a damaged ruleset: nothing is settled, and every alert is still shown and notified
         return None
-    return _Check(cache, rs, _pin(a, st), _floors(a.raw, st.refusals, st.refused))
+    check = _Check(cache, rs, _pin(a, st), _floors(a.raw, st.refusals, st.refused))
+    check.at = _floor_times(a.raw, st.refusals, st.refused)
+    return check
 
 
 def _mend(st: State) -> None:
@@ -1213,7 +1327,9 @@ def _source_lines(a, st: State, s: config.Settings, threads: list, fresh: dict |
             continue
         what = f"a retraction of {ident}" if refused == pull.NONE else f"a withdrawal of {ident}" \
             if refused == pull.WITHDRAWN else f"a lowering of {ident} to {refused}"
-        states = [_asked(a, st, t, refused)] + (_evidence(t, pull.widest(t)) if mine else [])
+        wide = pull.widest(t)  # the evidence the memory is kept from (``_note_offers``)
+        states = [_asked(a, st, t, refused)] + (
+            _evidence(t, wide, [_asked(a, st, t, level, wide) for level in _above(t)]) if mine else [])
         out += [f"source check: {what} is not applied: the source supports {r['source']} for {name}"
                 for x in states for name, r in named(x, verify.result_for(x, cache) or {})
                 if r["why"] == "below-source" and (not mine or pull._RANK.get(r["source"], 0) > pull._RANK[_to(t)])]
@@ -1249,7 +1365,9 @@ def cmd_verify(a, st: State, s: config.Settings) -> int:
     print(f"source check: {found.count(verify.CONFIRMED)} confirmed, {found.count(verify.CONTRADICTED)} "
           f"contradicted, {found.count(verify.UNKNOWN)} not verified")
     if a.asked and (check := _lowering_check(a, st)) is not None:
-        said = [check(pull.widest(t), level, t.stated) for t in a.raw for level in pull.asks(t)]
+        # a curator's word is judged without the memory of a relay bot's refused lowering
+        said = [(check if t.offered_by is not None and level == t.offered else check.plain)(
+            pull.widest(t), level, t.stated) for t in a.raw for level in pull.asks(t)]
         if said:
             print(f"source check: {len(said)} lowerings, withdrawals or retractions asked about: "
                   f"{said.count(True)} confirmed, {said.count(False)} contradicted, {said.count(None)} not settled")
