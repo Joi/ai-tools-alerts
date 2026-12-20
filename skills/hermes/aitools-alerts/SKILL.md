@@ -93,10 +93,14 @@ how to use it. The rules below are fixed; follow them exactly.
    your context, tell the person each `catalog` entry: that it comes from
    the catalog and is not an alert, the level, the title, the product and
    the installed version, what the advisory recommends, and the source
-   link. Say that this machine did not check it against its source. A
+   link; when its `reason` is `may apply`, say that it may apply to this
+   machine. Say that this machine did not check it against its source. A
    catalog entry is notify only: it has no `plan` and no `command:` line;
    the person does it, not you.
-3. Run `aitools-alerts plan <thread>` for each match you reported. It
+3. Run `aitools-alerts plan <thread>` for each entry of `matches` you
+   reported, and never for a `catalog` entry: it has no thread, and its
+   `id` may name an alert for another product. Steps 3 to 7 are for
+   `matches` only. `plan`
    prints the advisory, a `source: <url>` line (it ends in
    `(not a primary source)` when it is not one), then up to two sections:
    - `auto-apply (opted in):` actions the person opted into in

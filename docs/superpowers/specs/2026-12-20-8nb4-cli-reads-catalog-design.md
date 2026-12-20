@@ -40,7 +40,7 @@ A catalog checkpoint is not the first thing to build. The brief asks for it only
 7. An alert thread governs. A catalog entry is not shown when a thread among the applied alert events names its product and any of its ids. What a thread names is read from its events, not from its current state: the root's block and every reply's block by a manifest key, each id, alias and product any of them has stated. A curator's patch that drops an alias or a product therefore releases nothing, and a retracted, expired or manifest-retracted thread still governs. Products are compared as the matcher does: by `check.scope_name` where the name is a scope product, else by the case-folded name.
 8. Suppression follows a chain. Entries for one product that share any id, directly or through another entry, are one advisory (a connected group). Of one advisory the newest entry shows, and none shows when any id of the group is retracted or governed. So when the newest is retracted, no older entry linked to it shows, also when the link runs through a third entry.
 9. A catalog-only match is printed by `check` and `run` under its own heading, and carried by `run --json` under a new key `catalog`. It is never in `matches`, `unseen_critical` or `held_critical`, never sets exit 2, never calls `notify.send`, and is never planned for auto-apply.
-10. The unattended path tells the member, once and quietly. `run --json` carries `catalog_unseen`: the number of catalog matches, `may apply` excepted, whose root is not recorded as told. The session-start hook prints one fixed, non-urgent line when the number is not zero. The CLI records the counted roots as told only when its caller sets `AITOOLS_ALERTS_CATALOG_TOLD=1`, which the hook does inside its empty environment, and only after the JSON was printed: a hook copied before this release, a skill and a person at a prompt use nothing up. A hook stopped between the record and its own line loses that one note; `check` still lists the entry. No prompt, no acknowledgement, no notification, no post. The hourly job's text `run` records nothing as told.
+10. The unattended path tells the member, once and quietly. `run --json` carries `catalog_unseen`: the number of catalog matches, `may apply` included (changed by the code review: an unattended member with an unreadable version was told nothing), whose root is not recorded as told. The session-start hook prints one fixed, non-urgent line when the number is not zero. The CLI records the counted roots as told only when its caller sets `AITOOLS_ALERTS_CATALOG_TOLD=1`, which the hook does inside its empty environment, and only after the JSON was printed: a hook copied before this release, a skill and a person at a prompt use nothing up. A hook stopped between the record and its own line loses that one note; `check` still lists the entry. No prompt, no acknowledgement, no notification, no post. The hourly job's text `run` records nothing as told.
 11. Nothing is posted anywhere: the reader makes one GET more and writes one state file more.
 12. Released readers are unaffected: no change to `events.json`, `checkpoint.json`, `seen.json`, the alert files, the manifest or the checkpoint, and no wait on a lock they take.
 13. `scripts/test-gate.sh` passes, with the tests listed below in it.
@@ -138,6 +138,22 @@ None that block. Follow-ups to file: the catalog checkpoint; the source check fo
 7. SUBSTANTIVE, input and result contracts: fixed (criterion 3; the store's read limit and atomic write; `absent` for a `file://` mirror tested before the fetch).
 8. BLOCKER, the gate could pass without a catalog test: fixed (the Tests section; criterion 13).
 9. SUBSTANTIVE, the snapshot commit's subject: rebutted. The snapshot is a dangling commit made for the reviewer and is never pushed.
+
+## Code review (whole branch at 8717b59: fresheyes gpt-6.2-sol high, FAILED, 7 BLOCKER and 4 SUBSTANTIVE; a same-model pass beside it, 2 SUBSTANTIVE, both among the eleven): dispositions
+
+1. BLOCKER, catalog work could hold back the hook's alert or stale line: fixed. A run that interrupts does no catalog work, not even a read of the store; a stale or unverified run makes no request; the store is opened without blocking, so a FIFO there holds nothing.
+2. BLOCKER, a failure in showing the catalog could cost the alert output: fixed. Matching, rendering and printing are inside one boundary in `check`, `run` and `run --json`; tests break each step.
+3. BLOCKER, a `may apply` match was never told unattended: fixed. It counts in `catalog_unseen`.
+4. BLOCKER, a pull finished by another process during the catalog request did not govern: fixed. The manifest is read from the state directory after the GET and at every `current`.
+5. BLOCKER, the skill's step 3 ran `plan` for a catalog entry: fixed in the three texts. Steps 3 to 7 are for `matches` only.
+6. BLOCKER, the ordering test sent nothing: fixed. `tests/test_catalog_order_cli.py` uses a real notification and a real correction.
+7. BLOCKER, the plan named the `cmd_check` parameter `catalog`: fixed in the plan (`catalog_lines`).
+8. SUBSTANTIVE, removing a signer can bring an older root back: kept, and now stated as the contract (the reviewer's second option). A dropped key's word on what is newest is not kept; README, changelog, design and a test say so.
+9. SUBSTANTIVE, a reply the alert reader ignores could hide an entry: fixed. A relay-bot's reply on a curator's thread and a patch naming `id` or `posted_by` govern nothing.
+10. SUBSTANTIVE, two sessions starting together can both say the note: rebutted. Counting and recording under one lock before printing would lose the note when the hook is stopped after the record; twice is the cheaper error for a non-urgent line. Stated in the changelog.
+11. SUBSTANTIVE, `mark_told` could pass the 16 MiB cap: fixed. The merge measures the store with every entry told, and `mark_told` checks the same cap.
+
+Also from the same-model pass: the changelog and README now say where a fetch failure is printed; an entry's own `expires_at` is not applied (an entry shows until replaced, retracted or governed); the budget wording is "at a cost too small to count".
 
 ## Amended after the plan review
 

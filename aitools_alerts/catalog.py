@@ -24,6 +24,15 @@ entry the caps ever evicted is admitted (``floor``). And an entry cannot interru
 a withheld one leaves the member where a reader with no catalog is. A catalog
 checkpoint is a later slice.
 
+A key the manifest drops is a rollback boundary: its entries do not count, their dates
+included, so where the mirror still serves an older root of the same advisory by a key
+that remains, that root is admitted again and shows. A removed key's word on what is
+newest is not kept.
+
+The manifest is read from the state directory at the moment of use, after the GET and
+at every ``current``, never from the caller's ``State`` alone: a pull another process
+finished meanwhile (a revocation, a retraction) governs.
+
 An alert thread governs (``current``): the service's word on an advisory it alerts
 about is the thread, a curator's correction or retraction included.
 
@@ -137,9 +146,10 @@ def _shaped(ev, exact: bool = True) -> bool:
 def _load(state: State) -> dict:
     """The store's roots map; {} for a missing, oversized or malformed file."""
     try:
-        with open(state.dir / FILE, "rb") as f:
-            data = f.read(MAX_STATE_BYTES + 1)
-        doc = json.loads(data.decode("utf-8")) if len(data) <= MAX_STATE_BYTES else None
+        fd = os.open(state.dir / FILE, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO there never holds a command
+        with os.fdopen(fd, "rb") as f:
+            data = f.read(MAX_STATE_BYTES + 1) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
+        doc = json.loads(data.decode("utf-8")) if 0 < len(data) <= MAX_STATE_BYTES else None
     except (OSError, ValueError, RecursionError):
         return {}
     roots = doc.get("roots") if isinstance(doc, dict) and doc.get("v") == VERSION else None
@@ -227,6 +237,12 @@ def _manifest(state: State, root: str):
     return pull.effective_manifest(state) if state.manifest_root == root else None
 
 
+def _fresh(state: State) -> State:
+    """The state as the directory holds it now: another process may have pulled since
+    the caller loaded its own."""
+    return State.load(state.dir)
+
+
 def fetch(base_url: str, state: State, get, root: str, now: float) -> dict:
     """Fetch the mirror's catalog.json and merge it into the store of ``root``.
     Returns ``{"result", "entries", "dropped"}``; ``result`` is ``off`` (no spec file),
@@ -240,7 +256,7 @@ def fetch(base_url: str, state: State, get, root: str, now: float) -> dict:
     than ``pull.MAX_AHEAD_S`` ahead and its block names one product; each refusal is
     counted. An event no newer than the entry held for its key cannot become current
     and is passed over unverified, so a pull that brings nothing new verifies nothing.
-    Every check but the signature is made first and costs no budget; an event whose
+    Every check but the signature is made first, at a cost too small to count; an event whose
     signature failed is remembered by digest while the mirror serves it, so a file of
     bad events cannot use up the budget on every fetch and keep a good one waiting."""
     out = {"result": "off", "entries": 0, "dropped": {}}
@@ -280,6 +296,10 @@ def _merge(base_url, state, get, root, now, cid, out) -> dict:
     except Exception as e:  # noqa: BLE001
         kind = pull._kind(e)
         return {**out, "result": "absent" if kind == "http 404" else kind}
+    m = _manifest(_fresh(state), root)  # as it stands after the GET: a pull may have finished meanwhile
+    if m is None:
+        return {**out, "result": "error"}
+    held = _newest(stored, m, cid)
     best = {_key(adv): _order(ev) for ev, adv in held}
     dropped: Counter = Counter()
     well = [ev for ev in fetched if _shaped(ev, exact=False)]
@@ -323,7 +343,9 @@ def _merge(base_url, state, get, root, now, cid, out) -> dict:
                "told": sorted(told & {ev["id"] for ev in events}), "refused": sorted(served)[:MAX_REFUSED],
                "events": events}
         doc = {"v": VERSION, "roots": {**others, root: rec}}
-        if _size(doc) <= MAX_BYTES or not (others or events or served):
+        # measured with every entry told, so ``mark_told`` can never pass the cap
+        full = {"v": VERSION, "roots": {**others, root: {**rec, "told": sorted(ev["id"] for ev in events)}}}
+        if _size(full) <= MAX_BYTES or not (others or events or served):
             break
         if others:
             others = {}  # another root's catalog goes first: it is refetched under that root
@@ -343,9 +365,11 @@ def _product(ecosystem: str, name: str) -> tuple:
 def _spoken(state: State, m) -> dict:
     """product -> every id an alert thread that named the product has named. A thread
     is an applied alert root this reader recognises (a manifest key's root, bound to an
-    alert channel, with a block that validates) and the applied replies to it by a
-    manifest key: an orphan reply, or an event that only mentions another, speaks for
-    nothing. Read from those events themselves, the root's block and every reply's,
+    alert channel, with a block that validates) and the applied replies to it that the
+    alert reader takes as changes: an orphan reply, or an event that only mentions
+    another, speaks for nothing, and neither does a reply the alert reader ignores (a
+    relay-bot's on a curator's thread, which is discussion, and a patch that names
+    ``id`` or ``posted_by``, which no thread accepts). Read from those events themselves, the root's block and every reply's,
     never from the thread's current state: a patch that drops an alias or a product
     releases nothing, and a retracted or expired thread still speaks."""
     channels = pull.channel_ids()
@@ -353,14 +377,18 @@ def _spoken(state: State, m) -> dict:
     mine = [ev for ev in state.events.values()
             if manifest.role_of(m, ev["pubkey"]) is not None and pull._bound(ev, channels)
             and (applied is None or ev["id"] in applied)]
-    threads = {ev["id"]: (set(), set()) for ev in mine  # thread root -> (ids, products)
-               if pull._is_root(ev) and schema.parse_post(ev["content"]) is not None}
+    threads = {ev["id"]: (set(), set(), manifest.role_of(m, ev["pubkey"])) for ev in mine
+               if pull._is_root(ev) and schema.parse_post(ev["content"]) is not None}  # root -> (ids, products, its role)
     for ev in mine:
-        ref = ev["id"] if pull._is_root(ev) else pull._thread_ref(ev)
+        is_root = pull._is_root(ev)
+        ref = ev["id"] if is_root else pull._thread_ref(ev)
         if ref not in threads:
             continue
         block = pull._patch(ev["content"]) or {}
-        ids, products = threads[ref]
+        ids, products, root_role = threads[ref]
+        if not is_root and ((manifest.role_of(m, ev["pubkey"]) != "curator" and root_role == "curator")
+                            or set(block) - (pull._PATCH_KEYS - {"id", "posted_by"})):
+            continue
         aliases = block.get("aliases")
         ids.update(i.casefold() for i in (block.get("id"), *(aliases if isinstance(aliases, list) else ()))
                    if isinstance(i, str))
@@ -368,7 +396,7 @@ def _spoken(state: State, m) -> dict:
         products.update(_product(p["ecosystem"], p["name"]) for p in (named if isinstance(named, list) else ())
                         if isinstance(p, dict) and isinstance(p.get("ecosystem"), str) and isinstance(p.get("name"), str))
     out: dict = {}
-    for ids, products in threads.values():
+    for ids, products, _ in threads.values():
         for p in products:
             out.setdefault(p, set()).update(ids)
     return out
@@ -390,6 +418,7 @@ def current(state: State, root: str) -> list[Entry]:
     [] when the state was pulled under another trust root, with no manifest, and with
     no spec file or a bad one. Never raises."""
     try:
+        state = _fresh(state)
         cid, m = channel_id(), _manifest(state, root)
         if cid is None or m is None:
             return []
@@ -438,7 +467,7 @@ def mark_told(state: State, root: str, event_ids) -> bool:
             new = (set(event_ids) & {ev["id"] for ev in events}) - told
             if new:
                 doc = {"v": VERSION, "roots": {**roots, root: {**rec, "told": sorted(told | new)}}}
-                if _size(doc) > MAX_STATE_BYTES:
+                if _size(doc) > MAX_BYTES:
                     return False
                 write_json(state.dir / FILE, doc)
             return True

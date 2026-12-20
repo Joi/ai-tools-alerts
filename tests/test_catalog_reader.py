@@ -245,7 +245,8 @@ def test_a_fetch_that_brings_nothing_new_verifies_no_event(mirror, monkeypatch):
     mirror.catalog_post(mirror.bot_sec, notice(title="old"), created_at=T0 + 100)
     mirror.catalog_post(mirror.bot_sec, notice(title="new"), created_at=T0 + 200)
     _, st = do_pull(mirror)
-    monkeypatch.setattr(nostr, "verify_event", lambda ev: pytest.fail("verified again"))
+    real = nostr.verify_event  # the state is read again from its directory, which checks the manifest event
+    monkeypatch.setattr(nostr, "verify_event", lambda ev: pytest.fail("verified again") if ev["kind"] == 9 else real(ev))
     assert catalog.fetch(BASE, st, mirror.fetch, mirror.root, NOW) == {"result": "ok", "entries": 1, "dropped": {}}
 
 
@@ -299,7 +300,7 @@ def test_bad_signatures_are_not_verified_twice_so_a_good_entry_is_reached(mirror
     st = alerts(mirror)[1]
     checked = []
     real = nostr.verify_event
-    monkeypatch.setattr(nostr, "verify_event", lambda ev: checked.append(ev["id"]) or real(ev))
+    monkeypatch.setattr(nostr, "verify_event", lambda ev: (ev["kind"] == 9 and checked.append(ev["id"])) or real(ev))
     cat = catalog.fetch(BASE, st, mirror.fetch, mirror.root, NOW)
     assert cat == {"result": "ok", "entries": 0, "dropped": {"bad-signature": 2, "deferred": 2}} and len(checked) == 2
     cat = catalog.fetch(BASE, st, mirror.fetch, mirror.root, NOW)
@@ -322,7 +323,68 @@ def test_a_damaged_store_is_an_empty_catalog_and_the_next_fetch_refills_it(mirro
         assert len(titles(mirror)) == 1
 
 
+def test_a_fifo_at_the_store_path_holds_no_command(mirror):
+    mirror.catalog_post(mirror.bot_sec, notice())
+    _, st = do_pull(mirror)
+    (st.dir / catalog.FILE).unlink()
+    os.mkfifo(st.dir / catalog.FILE)
+    assert titles(mirror) == [] and catalog.unseen(st, mirror.root, ["x"]) == []  # returns: nothing waits for a writer
+    assert do_pull(mirror)[0]["entries"] == 1 and len(titles(mirror)) == 1  # and the next fetch replaces it
+
+
+def test_marking_an_entry_told_cannot_pass_the_size_cap(mirror, monkeypatch):
+    mirror.catalog_post(mirror.bot_sec, notice())
+    _, st = do_pull(mirror)
+    size = catalog._size(json.loads((st.dir / catalog.FILE).read_text()))
+    monkeypatch.setattr(catalog, "MAX_BYTES", size + 20)  # room for the entry, not for its id in ``told`` too
+    assert do_pull(mirror)[0]["entries"] == 0
+    monkeypatch.setattr(catalog, "MAX_BYTES", size + 200)
+    (st.dir / catalog.FILE).unlink()
+    assert do_pull(mirror)[0]["entries"] == 1
+    ids = [e.event_id for e in catalog.current(st, mirror.root)]
+    assert catalog.mark_told(st, mirror.root, ids) is True
+    assert catalog._size(json.loads((st.dir / catalog.FILE).read_text())) <= size + 200
+
+
 # ------------------------------------------------------------------ the read policy
+
+def test_a_pull_that_another_process_finishes_during_the_fetch_governs(mirror):
+    """This command loaded its state, then waits on the catalog GET; meanwhile another
+    process pulls a manifest that drops the signer. Neither the merge nor the display
+    may use the older manifest this command still holds."""
+    mirror.catalog_post(mirror.bot_sec, notice())
+    st = alerts(mirror)[1]
+
+    def get(url):
+        mirror.publish_manifest(posters=[{"pubkey": mirror.cur, "role": "curator", "name": "cur"}])
+        assert alerts(mirror)[0].error is None  # the other process
+        return mirror.fetch(url)
+    assert manifest.role_of(pull.effective_manifest(st), mirror.bot) == "relay-bot"  # what this command holds
+    cat = catalog.fetch(BASE, st, get, mirror.root, NOW)
+    assert cat == {"result": "ok", "entries": 0, "dropped": {"unknown-poster": 1}}
+    assert catalog.current(st, mirror.root) == []
+
+
+def test_a_retraction_another_process_pulled_hides_the_entry_at_once(mirror):
+    mirror.catalog_post(mirror.bot_sec, notice())
+    _, st = do_pull(mirror)
+    assert len(catalog.current(st, mirror.root)) == 1
+    mirror.publish_manifest(retracted=["GHSA-aaaa-bbbb-cccc"])
+    assert alerts(mirror)[0].error is None  # another State object, as another process
+    assert catalog.current(st, mirror.root) == []  # read with the state this command loaded before
+
+
+def test_a_dropped_key_is_a_rollback_boundary(mirror):
+    """The newest root of an advisory is by a key the manifest then drops: its entry does
+    not count, its date included, and the older root by a key that remains shows again
+    while the mirror serves it."""
+    mirror.catalog_post(mirror.cur_sec, notice(title="the curator's, older"), created_at=T0 + 100)
+    mirror.catalog_post(mirror.bot_sec, notice(title="the bot's, newer"), created_at=T0 + 200)
+    do_pull(mirror)
+    assert titles(mirror) == ["the bot's, newer"]
+    mirror.publish_manifest(posters=[{"pubkey": mirror.cur, "role": "curator", "name": "cur"}])
+    do_pull(mirror)
+    assert titles(mirror) == ["the curator's, older"]
 
 def test_a_revoked_key_loses_its_entries_on_the_next_read_whatever_the_pull_did(mirror):
     mirror.catalog_post(mirror.bot_sec, notice())
@@ -457,6 +519,30 @@ def test_an_orphan_reply_or_a_mention_is_no_thread_and_governs_nothing(mirror):
     st.applied_for = lambda root: None
     m = catalog._manifest(st, mirror.root)
     assert catalog._spoken(st, m) == {("cursor", "cursor"): {"ghsa-othr-othr-othr"}}
+
+
+def test_a_reply_the_alert_reader_ignores_governs_nothing(mirror):
+    """A relay-bot's reply on a curator's thread is discussion to the alert reader, and a
+    patch that names ``id`` is refused by every thread: neither may hide a catalog entry
+    for a product or an id the thread never covered."""
+    hermes = dict(products=[{"name": "Hermes", "ecosystem": "hermes", "affected": "<1.0.0", "fixed": "1.0.0"}],
+                  actions=[{"verb": "upgrade", "target": "Hermes", "value": "1.0.0"}])
+    mirror.catalog_post(mirror.bot_sec, notice(id="GHSA-herm-herm-herm", title="Hermes entry",
+                                               products=[Product("Hermes", "hermes", "<1.0.0", "1.0.0")],
+                                               actions=[Action("upgrade", "Hermes", "1.0.0")]))
+    mirror.catalog_post(mirror.bot_sec, notice(id="GHSA-othr-othr-othr", title="Cursor entry"))
+    cur_root = mirror.root_post(mirror.cur_sec, notice(id="GHSA-herm-herm-herm", level="high", posted_by="curator"),
+                                files=("feed.json",))  # a curator's thread, for Cursor
+    mirror.reply(mirror.bot_sec, cur_root, mirror.patch_text(**hermes))  # the bot adds Hermes: discussion
+    bot_root = mirror.root_post(mirror.bot_sec, notice(id="GHSA-botr-botr-botr", level="high"), files=("feed.json",),
+                                created_at=T0 + 110)
+    mirror.reply(mirror.bot_sec, bot_root, mirror.patch_text(id="GHSA-othr-othr-othr"), created_at=T0 + 210)
+    do_pull(mirror)
+    assert sorted(titles(mirror)) == ["Cursor entry", "Hermes entry"]
+    # the control: a reply the reader does take governs (a bot's widening of its own thread)
+    mirror.reply(mirror.bot_sec, bot_root, mirror.patch_text(aliases=["GHSA-othr-othr-othr"]), created_at=T0 + 220)
+    do_pull(mirror)
+    assert titles(mirror) == ["Hermes entry"]
 
 
 def test_a_catalog_event_changes_no_checkpoint(mirror):
@@ -605,6 +691,55 @@ def test_the_catalog_is_fetched_after_every_notification_and_correction_of_a_run
         assert order.count("_catalog_pull") == 1 and order[-1] == "_catalog_pull"
 
 
+@pytest.mark.parametrize("broken", ["_catalog_lines", "_catalog_json", "_catalog"])
+def test_a_failure_in_showing_the_catalog_costs_the_alert_output_nothing(member, capsys, monkeypatch, broken):
+    """Matching, rendering or writing a catalog entry fails (a damaged data file, a title
+    the stream cannot encode): the alert lines, the JSON object and the exit status stand."""
+    m, d, sent, inv = member
+    m.catalog_post(m.bot_sec, notice(id="GHSA-othr-othr-othr"))
+    m.root_post(m.cur_sec, notice(level="high", posted_by="curator", title="the alert"), files=("feed.json",))
+    m.write(d)
+    assert cli.main(["pull"]) == 0
+    capsys.readouterr()
+
+    def boom(*a, **k):
+        raise UnicodeEncodeError("ascii", "é", 0, 1, "ordinal not in range")
+    monkeypatch.setattr(cli, broken, boom)
+    assert cli.main(["check"]) == 0
+    got = capsys.readouterr()
+    assert "HIGH: the alert" in got.out and "1 advisories, 1 matches on this machine" in got.out
+    assert cli.CATALOG_FAILED in got.err or broken == "_catalog_json"
+    assert cli.main(["run"]) == 0
+    assert "HIGH: the alert" in capsys.readouterr().out
+    assert cli.main(["run", "--json"]) == 0
+    got = capsys.readouterr()
+    data = json.loads(got.out)
+    assert len(data["matches"]) == 1
+    if broken == "_catalog_lines":  # the JSON form prints no lines
+        assert len(data["catalog"]) == 1 and cli.CATALOG_FAILED not in got.err
+    else:
+        assert data["catalog"] == [] and data["catalog_unseen"] == 0 and cli.CATALOG_FAILED in got.err
+
+
+def test_stale_or_unverified_alerts_fetch_no_catalog_and_show_the_stored_one(member, capsys, monkeypatch):
+    """The hook's stale line is printed once ``run --json`` has ended, so a run that will
+    say it makes no catalog request first."""
+    m, d, sent, inv = member
+    m.catalog_post(m.bot_sec, notice())
+    m.write(d)
+    assert cli.main(["pull"]) == 0
+    fetched = []
+    real = catalog.fetch
+    monkeypatch.setattr(catalog, "fetch", lambda *a, **k: fetched.append(1) or real(*a, **k))
+    for name, value in (("_stale_since", "2099-01-01T00:00:00Z"), ("_unverified", "no fresh signed checkpoint")):
+        with monkeypatch.context() as mp:
+            mp.setattr(cli, name, lambda a, st, _v=value: _v)
+            capsys.readouterr()
+            assert cli.main(["run", "--json"]) == 0
+            assert len(json.loads(capsys.readouterr().out)["catalog"]) == 1 and fetched == []
+    assert cli.main(["run", "--json"]) == 0 and fetched == [1]
+
+
 def test_auto_apply_never_reaches_a_catalog_entry(member, capsys):
     m, d, sent, inv = member
     m.catalog_post(m.cur_sec, notice())  # even a curator's
@@ -630,7 +765,7 @@ def test_an_alert_thread_governs_in_the_cli_and_a_fixed_install_matches_nothing(
     assert "Cursor" not in capsys.readouterr().out
 
 
-def test_a_name_only_catalog_match_may_apply_and_is_not_counted_unseen(member, capsys):
+def test_a_name_only_catalog_match_may_apply_and_is_told_like_any_other(member, capsys):
     m, d, sent, inv = member
     m.catalog_post(m.bot_sec, notice(products=[Product("Cursor", "cursor", None, None)], actions=[]))
     m.write(d)
@@ -638,7 +773,7 @@ def test_a_name_only_catalog_match_may_apply_and_is_not_counted_unseen(member, c
     assert "[Cursor 3.30.0: may apply]" in capsys.readouterr().out
     assert cli.main(["run", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["catalog_unseen"] == 0 and data["catalog"][0]["reason"] == "may apply"
+    assert data["catalog_unseen"] == 1 and data["catalog"][0]["reason"] == "may apply"
 
 
 def test_no_catalog_file_and_a_bad_one_say_so_and_fail_nothing(member, capsys):
@@ -660,14 +795,21 @@ def test_a_run_with_an_unseen_critical_alert_reads_no_catalog_and_interrupts(mem
     m.catalog_post(m.bot_sec, notice())
     m.root_post(m.cur_sec)  # the critical for Claude Code
     m.write(d)
+    assert cli.main(["pull"]) == 0  # the store holds a matching entry before the interrupting run
     order = []
-    real = catalog.fetch
-    monkeypatch.setattr(catalog, "fetch", lambda *a, **k: order.append("catalog") or real(*a, **k))
+    for name in ("fetch", "current", "unseen", "mark_told", "_load"):
+        real = getattr(catalog, name)
+        monkeypatch.setattr(catalog, name, lambda *a, _n=name, _r=real, **k: order.append(_n) or _r(*a, **k))
     monkeypatch.setattr(notify, "send", lambda *a, **k: order.append("notify") or SendResult(True, "fake"))
+    monkeypatch.setenv(cli.CATALOG_TOLD_ENV, "1")
+    capsys.readouterr()
     assert cli.main(["run", "--json"]) == 2
-    assert order == ["notify"] and json.loads(capsys.readouterr().out)["catalog"] == []
+    data = json.loads(capsys.readouterr().out)
+    assert order == ["notify"] and data["catalog"] == [] and data["catalog_unseen"] == 0  # not even a read of the store
+    del order[:]
+    capsys.readouterr()
     assert cli.main(["run", "--json"]) == 0  # seen now: the catalog is read, after the alerts
-    assert order == ["notify", "catalog"]
+    assert order[0] == "fetch" and "notify" not in order
     data = json.loads(capsys.readouterr().out)
     assert len(data["catalog"]) == 1 and data["catalog_unseen"] == 1 and len(data["matches"]) == 1
 

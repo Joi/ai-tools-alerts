@@ -1,6 +1,6 @@
 # Run: 8nb4-cli-reads-catalog
 Instruction: Read TASK-ai-tools-alerts#8nb4.md in this worktree root, then run `kata show ai-tools-alerts#8nb4` and follow the brief and the dispatch rules pasted after this sentence. (The dispatch rules: run as /do-it with the starting rung floored at medium; one independent whole-branch review; `scripts/test-gate.sh`; a pull request merged with the no-reply author; no rollout.)
-Stage: code-review:A+B
+Stage: code-review:A+B (delta)
 Rung: medium (start-floor medium: constraint-lens, BR1 REV1 NOV1 INT2 FC1 = 7; the dispatch floors it at medium too)
 Lens: "Nothing you build may wait for a person to act"; "A catalog-only match must tell the member on that member's machine and must never interrupt or post"; "Say in the spec what a reader trusts about catalog.json (what signs or checkpoints it) before any code reads it"; "No rollout"; "Signed commits, pull requests only"
 Last reviewed: spec 0271fbb3b76a95ee173e2395ef331138b6597359
@@ -15,6 +15,8 @@ Pass 1 [spec]: 6B/2S/1C/0R · fixed -/- · velocity = (—→9, escalation no)
 spec passes: 1 · elapsed: 12 min (fresheyes, gpt-6.2-sol high, verdict FAILED)
 Pass 1 [plan]: 6B/6S/0C/0R · fixed -/- · velocity = (—→12, escalation no)
 plan passes: 1 · elapsed: 14 min (fresheyes, gpt-6.2-sol high, verdict FAILED, run 20261220-165513-5c6879)
+Pass 1 [code:A+B]: 7B/4S/5C/0R · fixed -/- · velocity = (—→16, escalation no)
+code passes: 1 · elapsed: 16 min (whole branch at 8717b5991c9cfed95ba108e2aac57e6f64a98b4b: fresheyes, gpt-6.2-sol high, verdict FAILED, run 20261220-172400-70cbca; a same-model pass beside it, 0B/2S/5C, its two S among the eleven)
 
 ## Chunks
 - [ ] A: `aitools_alerts/catalog.py`: the catalog channel id, the pull of `catalog.json`, the stored catalog, the current entries
@@ -28,4 +30,7 @@ plan passes: 1 · elapsed: 14 min (fresheyes, gpt-6.2-sol high, verdict FAILED, 
 - A stray review: probing the review tool with `--help` started a detached review with that as its scope text; its process group was ended within a minute (TERM, by this session). No finding of it was read.
 - Artifact edits: the spec's rewrite after its review and two manifest updates were made with a script's string replace, not the edit tool; each replacement was checked afterwards. This file was rewritten whole once, after the plan review.
 - Size: about 450 lines of code and text and 700 of tests, over the 600-line guide. Kept as one pull request; see the plan's Size paragraph and the `decided:` comment on the issue.
+- Code review dispositions: 7 BLOCKER fixed (6 changed behaviour or text a member's agent follows, 1 plan text), 3 SUBSTANTIVE fixed, 1 SUBSTANTIVE rebutted (two sessions starting together can both say the note); the list is in the spec. The fixes get the one delta pass, scoped from 8717b59 with the rebuttal carried.
+- Gate: the whole suite on the merged head 8717b59 passed (4515 tests, 36 minutes on a loaded machine) before the review fixes.
+- After the merge of main (release 0.8.6) the spec, plan and changelog were corrected by script once more.
 - Order: both chunks were built before the plan review returned, then changed by its findings; they are reviewed together by the whole-branch pass.

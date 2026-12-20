@@ -235,6 +235,20 @@ def _catalog_lines(a, st: State) -> list[str]:
     return [CATALOG_HEADING, *out] if out else []
 
 
+CATALOG_FAILED = "catalog: its matches could not be shown (the alerts are unaffected)"
+
+
+def _catalog_print(a, st: State) -> None:
+    """Print the catalog lines. Whatever fails in matching, rendering or writing them
+    (a damaged data file, a title the output stream cannot encode) costs the alert
+    output and the exit status nothing."""
+    try:
+        for line in _catalog_lines(a, st):
+            print(line)
+    except Exception:  # noqa: BLE001
+        _err(CATALOG_FAILED)
+
+
 def _catalog_json(e, m) -> dict:
     source, primary = _source(e.adv)
     return {"event": e.event_id, "id": e.adv.id, "aliases": list(e.adv.aliases), "level": e.adv.level,
@@ -1451,8 +1465,8 @@ def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True, catal
             print(f"  CRITICAL: {_title(t, s)} (id {t.adv.id}, {_thread_ref(t)})")
     for line in _source_lines(a, st, s, threads) if source_lines else ():
         print(line)
-    for line in _catalog_lines(a, st) if catalog_lines else ():
-        print(line)
+    if catalog_lines:
+        _catalog_print(a, st)
     print(f"{len(threads)} advisories, {len(pairs)} matches on this machine")
     return 0
 
@@ -1888,23 +1902,30 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
     # 53fy: a critical this machine was notified of whose fixed version the source contradicts
     status = correct(pairs, got) or status
     pending = [x for x in pending if x[0].root_id not in withheld]  # held, not an interrupt
-    # 8nb4: the catalog, once every notification and correction of this run was sent, and
-    # not at all in a run that interrupts or whose pull failed: the next run reads it.
-    # What is stored is matched either way.
-    if not res.error and not pending:
+    # 8nb4: the catalog, once every notification and correction of this run was sent. A run
+    # that interrupts does no catalog work at all, not even a read of the stored catalog:
+    # the session-start hook says its line only once this command has ended. A run whose
+    # pull failed, or whose alerts are stale or unverified (the hook's second line), fetches
+    # nothing and matches what is stored. The next run reads it.
+    if not pending and not res.error and _stale_since(a, st) is None and _unverified(a, st) is None:
         cat = _catalog_pull(a, st, s.mirror_url)
         if cat["result"] not in _CATALOG_QUIET:
             _err(f"catalog: {cat['result']} (using the last stored catalog)")
-    for line in () if a.quiet or a.json else _catalog_lines(a, st):
-        print(line)
+    if not (pending or a.quiet or a.json):
+        _catalog_print(a, st)
     if a.json:
         out["held_critical"] = sorted({*out["held_critical"], *(r for r in out["unseen_critical"] if r in withheld)})
         out["unseen_critical"] = [r for r in out["unseen_critical"] if r not in withheld]
-        found = _catalog(a, st)
-        out["catalog"] = [_catalog_json(e, m) for e, m in found]
-        # what the session-start hook says once, quietly; a ``may apply`` match is listed and never counted
-        new = catalog.unseen(st, a.root, {e.event_id for e, m in found if m.reason != check.MAY_APPLY})
-        out["catalog_unseen"] = len(new)
+        listed, new = [], []
+        try:  # nothing of the catalog can cost the alert object or the exit status
+            found = [] if pending else _catalog(a, st)
+            listed = [_catalog_json(e, m) for e, m in found]
+            # what the session-start hook says once, quietly
+            new = catalog.unseen(st, a.root, {e.event_id for e, _ in found}) if found else []
+        except Exception:  # noqa: BLE001
+            listed, new = [], []
+            _err(CATALOG_FAILED)
+        out["catalog"], out["catalog_unseen"] = listed, len(new)
         print(json.dumps(out, indent=2))
         if new and os.environ.get(CATALOG_TOLD_ENV) == "1":
             sys.stdout.flush()
