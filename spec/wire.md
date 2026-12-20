@@ -82,6 +82,15 @@ A relay-bot level-only lowering (rule 1 above) is no longer only skipped by this
 
 A released reader that has refused a lowering shows the alert at its earlier, higher level for as long as the thread lasts. That is intended: the reader cannot check the lowering, and too high is the safe side.
 
+**A second, lower lowering** (ai-tools-alerts#z3bp). The reader keeps every level the relay bot has named below the thread's and has not gone above since, each with the first and the newest reply that said that level or less. While the newest lowering waits its 72 hours or is refused, the thread stays at the lowest of those levels one of whose replies has stood 72 hours: critical, lowered to high, then to notice, shows high and not critical while notice waits. Such a level is never confirmed by the check; it applies by having stood, and the memory of support refuses every level below what a source supported, so a thread whose source supports critical returns to critical. A level-only reply at the thread's level, a raise, and a curator's level or retraction end every kept level. A withdrawal counts as the bot's word for notice from its reply. A wait counts only while checkpoints list its reply and the thread's root: a pull that accepts a checkpoint omitting either ends that wait in the same step.
+
+| Reader | A second, lower relay-bot lowering its check cannot confirm |
+|---|---|
+| v0.1.4 to v0.1.8 | Skips every relay-bot lowering. The thread stays at its root's level. |
+| v0.2.0, v0.2.1 | Keeps the newest lowering and applies it only when its own check confirms it. The thread returns to its root's level and stays there. |
+| v0.3.0 to v0.8.6 | Shows the widest level for 72 hours of checkpoints, then the lower one. |
+| With ai-tools-alerts#z3bp | Stays at the level it showed, then the lower one. |
+
 ## A withdrawal
 
 The relay bot has no retraction (`retract` is a curator's word and ends nothing here: a relay-bot reply whose first line is `retract` retracts nothing and its block is not read). When the source withdraws an advisory, the thread moves to the state `withdrawn`, and leaves it again (ai-tools-alerts#y484).

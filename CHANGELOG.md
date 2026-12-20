@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+A level a relay-bot lowering reached stays applied while a second, lower lowering waits or is refused (ai-tools-alerts#z3bp, the second part; the first was ai-tools-alerts#ha3b). Reader, mirror page and one step of the signer. No wire format, schema version, ruleset, manifest, ledger or state file change. A rollback is installing 0.8.6.
+
+What was wrong. A thread had one published lowering at a time. A second, lower one replaced the first, and a reader whose check could not settle it showed the thread's widest level for 72 hours of checkpoints: critical, lowered to high weeks ago, lowered to notice today, showed critical again for three days.
+
+What changed.
+
+- The reader keeps each level the relay bot named below the thread's, with the first and the newest reply that said that level or less, until the bot goes above it. The thread stays at the lowest such level one of whose replies has stood 72 hours while the newest lowering waits or is refused. A withdrawal counts as the bot's word for notice.
+- The check never confirms a kept level. The memory of support (ai-tools-alerts#ha3b) refuses every level below what a source supported, each level by itself, and the question of each kept level stays asked as evidence: a thread whose source supports critical shows critical.
+- `pull` ends the wait of a reply that the checkpoint it accepts does not list with its root, before it stores the checkpoint. A reply omitted and listed again starts its 72 hours again, whatever command took the checkpoints.
+- A curator's lowering of a relay-bot thread is judged by the check's answer without the memory of a relay bot's refused lowering, unless that answer is older than the memory.
+- The mirror page keeps a time for every such reply and shows the same level; for two channel copies it shows the higher. The signer lists a withdrawal reply a reader needs to build the same thread.
+
+Readers already installed do not change. A second, lower lowering their check cannot confirm:
+
+| Reader | What it shows |
+|---|---|
+| v0.1.4 to v0.1.8 | Skips every relay-bot lowering. The thread stays at its root's level. |
+| v0.2.0, v0.2.1 | Applies the newest lowering only when its own check confirms it. The thread returns to its root's level and stays there. |
+| v0.3.0 to v0.8.6 | The widest level for 72 hours of checkpoints, then the lower one. |
+| With this change | The level it showed, then the lower one. |
+
+Not in this change: the poster still sends no second lowering on a thread (`recompute.below_widest`); removing that hold and lowering OpenSSH again is ai-tools-alerts#1qdg, after a release carries this.
+
 ## 0.8.6 — 2026-12-20
 
 A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.

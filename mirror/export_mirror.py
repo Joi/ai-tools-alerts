@@ -978,6 +978,11 @@ def index_doc(events: dict[str, list[dict]], m, channels: dict, now: int,
         if waiting and not t.curated:
             raw, top, low = max(waiting, key=lambda w: rank(w[1].adv.level, 0))
             t = replace(t, adv=replace(t.adv, level=top.adv.level), waiting=low)
+        # z3bp: and never below a copy that stands higher with nothing pending (a level the
+        # relay bot named before stands on one copy while the other has no lowering at all)
+        top = max((x for _, x in g if not x.retracted), key=lambda x: rank(x.adv.level, 0), default=t)
+        if not t.curated and not t.retracted and rank(top.adv.level, 0) > rank(t.adv.level, 0):
+            t = replace(t, adv=replace(t.adv, level=top.adv.level))
         note = _pending_note(raw, t)
         rows_of.append((t, any(x.retracted for _, x in g), min(created[x.root_id] for _, x in g), note))
     rows_of.sort(key=lambda r: (r[2], r[0].root_id), reverse=True)
@@ -1145,7 +1150,8 @@ def _export(out, channels, raw_manifest, m, raw_root, mirror_url, reader, now, c
         union = {e["id"]: e for name in sorted(events) for e in events[name]}
         raw = _raw_threads(union, m, now)
         if record:  # carried over only where the bound checkpoint listed the reply and its root
-            root = {i: t.root_id for t in raw for i in (t.offered_by, t.narrowed_by) if i is not None}
+            root = {i: t.root_id for t in raw for i in (
+                t.offered_by, t.narrowed_by, *(i for _, replies in pull.unchecked(t) for i in replies)) if i is not None}
             record = {i: at for i, at in record.items() if i in published.events and root.get(i) in published.events}
         record = pull.offers(raw, record, served.created_at, served.events)
     index, listed = index_doc(events, m, channels, now, mirror_url, since=_since(record, served, now))

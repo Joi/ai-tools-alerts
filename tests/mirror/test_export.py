@@ -1847,6 +1847,37 @@ def test_a_copy_whose_lowering_no_checkpoint_lists_yet_keeps_the_row_up(lowered)
     assert level == "critical" and "lowering to high published, not yet applied" in li
 
 
+def test_a_level_that_stood_stays_on_the_page_while_a_lower_one_waits(lowered):
+    """z3bp: the page keeps a time for every reply a level rests on, across runs."""
+    t0 = NOW - 60
+    _served_run(lowered, t0, 1)
+    root, low = lowered.rows
+    lowest = ev(BOT_SEC, _bot_patch(level="notice"), 1793865700, tags=[("e", root["id"], "", "root")])
+    rows, ids = [root, low, lowest], [root["id"], low["id"], lowest["id"]]
+    _, text = _served_run(lowered, t0 + WAIT, 2, ids, rows)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "high" and "lowering to notice published, not yet applied" in li
+    record = json.loads(em.default_offers_path(lowered.out).read_text())
+    assert record["offers"] == {low["id"]: t0, lowest["id"]: t0 + WAIT}
+    _, text = _served_run(lowered, t0 + 2 * WAIT - 1, 3, ids, rows)
+    assert _row(text, "OpenSSH flaw")[0] == "high"
+    _, text = _served_run(lowered, t0 + 2 * WAIT, 4, ids, rows)
+    level, li = _row(text, "OpenSSH flaw")
+    assert level == "notice" and "not yet applied" not in li
+
+
+def test_a_copy_with_no_lowering_at_all_keeps_the_row_at_its_level(lowered):
+    """z3bp: one copy stands at a level that stood, the other was never lowered: the higher."""
+    post = _adv_post("Skewed", "AITA-TEST-0206", "critical")
+    feed, crit = ev(BOT_SEC, post, 1793865601), ev(BOT_SEC, post, 1793865600, ch="critical")
+    low_f = ev(BOT_SEC, _bot_patch(level="high"), 1793865650, tags=[("e", feed["id"], "", "root")])
+    t0 = NOW - 60
+    listed = [feed["id"], crit["id"], low_f["id"]]
+    _served_run(lowered, t0, 1, listed, [feed, low_f], [crit])
+    _, text = _served_run(lowered, t0 + WAIT, 2, listed, [feed, low_f], [crit])
+    assert _row(text, "Skewed")[0] == "critical"
+
+
 def test_an_input_at_the_record_s_place_is_refused(lowered, tmp_path):
     channels, manifest, out = lowered.env
     state = em.default_offers_path(out)
