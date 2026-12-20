@@ -2,7 +2,7 @@
 
 ## 0.8.9 — 2026-12-21
 
-One change in two halves, released together: a vendor's own repository advisory counts beside an alert that leads with the CVE, in a member's check (ai-tools-alerts#pyfd) and in the poster (ai-tools-alerts#92pz, item 2). Install the poster and the CLI together: a CLI of 0.8.8 or earlier shows a raise that rests on such an entry as "not verified from this machine". The mirror exporter differs from 0.8.8 only in the release its page names. No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.8.
+One change in two halves, released together: a vendor's own repository advisory counts beside an alert that leads with the CVE, in a member's check (ai-tools-alerts#pyfd) and in the poster (ai-tools-alerts#92pz, item 2). Install the poster and the CLI together: an earlier CLI that checks an alert's source shows a raise that rests on such an entry as "not verified from this machine". The mirror exporter differs from 0.8.8 only in the release its page names. No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.8.
 
 A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster's half is the next entry. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.8.
 
