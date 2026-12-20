@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.5.
+A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.6.
 
 What was wrong. A notice leaves the poster's held list when a digest lists it, and admission asks again for a missing advisory reading for seven days only. After that nothing read the source again unless the collector sent the finding again, so a notice whose source came to state more stayed a notice. Hermes GHSA-8hwc-9vw4-p6q9 was admitted while GitHub's database answered 404 and was reviewed on day 8 (CWE-78, CWE-862: high by the rules).
 
@@ -10,10 +10,34 @@ What changed.
 
 - Each run with the catalog lane on reads the first id of at most two listed notices, from the database and, where it has no entry, the vendor's repository (ai-tools-alerts#m50q), in a fourth share of ten requests (`notice`), so admission and the recompute lose none. When the fields give the product more than notice, the vendor's page is read (two pages a notice, apart from the run's 40) and a root is posted at the level the fields give, with its claim. The catalog then posts the block at that level under the same key.
 - Which notices: one a digest marker names, GHSA first id, a product that can post to the channel, at most seven days old when first seen (ai-tools-alerts#0dvh), past its first six hours and inside its 90 days, with no thread, no unsent work and no candidate of the run under any of its ids, and holding one advisory only.
-- The inventory (`<ledger>.catalog-known.json`) keeps `seen`, the first sight of each notice, and `published`, the earliest publication date it was given for the key. A later block or sighting moves neither, so a notice judged old stays old. 0.8.5 ignores both maps and writes the file without them.
+- The inventory (`<ledger>.catalog-known.json`) keeps `seen`, the first sight of each notice, and `published`, the earliest publication date it was given for the key. A later block or sighting moves neither, so a notice judged old stays old. 0.8.6 ignores both maps and writes the file without them.
 - The eligible notices are read two a run, in a fixed order that moves on one place an hour.
 
 What does not change. The page's prose sets no level in this pass, and nothing but a journaled root is written to the state. A read that fails, a 404 with no repository entry, a page that does not parse: the notice stays, and is read again when its turn comes. Cursor GHSA-9c7f-cw7v-hw39 stays a notice (eleven days old at first sight), and so does Hermes CVE-2026-153026 (a CVE first id, ai-tools-alerts#92pz). A notice composed more than a week after its publication and listed before this release counts as old, since its first sight is not on record. A notice that lists several advisories of one fix is not raised.
+
+The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
+
+What was wrong. A refusal was remembered as the thread's id alone, with no level and no time.
+
+- A confirmation still in the cache from before the refusal could end it: two channel copies of a thread share one cached result, and a result counted as fresh by its age, not by whether it was read before or after the support that refused the lowering.
+- A lowering the source agreed with (critical to high, source at high) ended the memory, so a later lowering to notice ran its 72 hours behind failing reads with nothing held against it.
+- The 72 hours could be over in the command that ended a refusal, on a machine that had been off and still held an old checkpoint.
+- Support read for the alert as it shows once lowered did not refuse the lowering; only the lowering's own question did.
+- A refusal read by a command that held no checkpoint was printed and not remembered.
+
+What changed.
+
+- `unverified.json` gains `refusals`: per thread, the highest level a source supported and the time of the newest read that showed support. Neither moves back while support is read.
+- While that level is above what a lowering brings the thread to, the lowering does not apply: no wait runs, and no cached answer applies it either, whatever its age.
+- The memory comes down only on a read made after it, to the level that read allowed, and only under a checkpoint issued no earlier than the read. The 72 hours of the reply start at that checkpoint.
+- While a refusal is remembered the sources stay asked about the thread as it would show once lowered, so the refusal ends on a read and not on a result that dropped out of the cache.
+- A record of 0.8.6 or earlier that holds a thread's id as refused is read as refusing every lowering of that thread until a later read allows one.
+
+A downgrade. A reader of 0.8.6 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
+
+Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
+
+## 0.8.6 — 2026-12-20
 
 A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
 

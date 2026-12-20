@@ -6,6 +6,7 @@ import json
 import pytest
 
 from aitools_alerts import pull, ruleset, verify, wire
+from aitools_alerts import state as state_mod
 from aitools_alerts.state import State
 from mirror_helpers import T0, advisory
 from test_curator_hold import AT, bot_root, says, thread
@@ -166,7 +167,41 @@ def test_a_damaged_record_is_flagged_and_never_an_error(tmp_path, damage):
     assert st.unverified_damaged and (st.lowerings, st.refused, st.interrupts, st.reset_at) == ({}, set(), {}, None)
     st.save_unverified()
     assert not State.load(tmp_path).unverified_damaged
-    assert set(json.loads((tmp_path / "unverified.json").read_text())) == {"lowerings", "refused", "interrupts", "held", "reset_at", "supported", "probation"}
+    assert set(json.loads((tmp_path / "unverified.json").read_text())) == {"lowerings", "refused", "interrupts", "held", "reset_at", "supported", "probation", "refusals"}
+
+
+def _record(**more):
+    return json.dumps({"lowerings": {}, "refused": [], "interrupts": {}, "held": {}, "reset_at": None, **more})
+
+
+def test_the_memory_of_refusals_is_read_and_written_and_an_older_record_holds_none(tmp_path):
+    (tmp_path / "unverified.json").write_text(_record())  # written before ha3b
+    st = State.load(tmp_path)
+    assert not st.unverified_damaged and st.refusals == {}
+    st.refusals = {"a" * 64: ["high", 7], "b" * 64: ["critical", 0]}
+    st.save_unverified()
+    assert State.load(tmp_path).refusals == {"a" * 64: ["high", 7], "b" * 64: ["critical", 0]}
+    with st.locked():  # the lock reads it again
+        assert st.refusals == {"a" * 64: ["high", 7], "b" * 64: ["critical", 0]}
+
+
+@pytest.mark.parametrize("bad", [[], {"x": ["high", 1]}, {"a" * 64: ["none", 1]}, {"a" * 64: ["withdrawn", 1]},
+                                 {"a" * 64: ["high", -1]}, {"a" * 64: ["high", 1.5]}, {"a" * 64: ["high"]},
+                                 {"a" * 64: "high"}, {"a" * 64: [["high"], 1]}, {"a" * 64: ["high", 1, 2]}])
+def test_a_damaged_memory_of_refusals_damages_the_record(tmp_path, bad):
+    (tmp_path / "unverified.json").write_text(_record(supported=state_mod.no_support(), probation=state_mod.no_probation(),
+                                                      refusals=bad))
+    assert State.load(tmp_path).unverified_damaged
+
+
+def test_the_memory_of_refusals_holds_one_entry_for_every_stored_event_and_no_more(tmp_path):
+    st = State.load(tmp_path)
+    st.refusals = {f"{i:064x}": ["high", i] for i in range(state_mod.MAX_UNVERIFIED_ENTRIES)}
+    st.save_unverified()
+    assert len(State.load(tmp_path).refusals) == state_mod.MAX_UNVERIFIED_ENTRIES
+    st.refusals["f" * 64] = ["high", 1]
+    st.save_unverified()
+    assert State.load(tmp_path).unverified_damaged
 
 
 # ---------------------------------------------------------------- the check: withdrawal

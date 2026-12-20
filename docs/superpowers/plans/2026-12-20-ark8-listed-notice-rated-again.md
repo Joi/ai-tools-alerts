@@ -28,7 +28,7 @@ chunk; `python3 -m pytest tests/poster -q` after each; `scripts/test-gate.sh` at
   before. `tests/poster/test_catalog.py::test_no_catalog_file_is_touched_under_the_ledger_lock`: its fake
   `remember` takes the new argument.
 
-Accept: the catalog tests pass; an inventory written by this code is read by `catalog._read` of 0.8.5's
+Accept: the catalog tests pass; an inventory written by this code is read by `catalog._read` of 0.8.6's
 shape (`v`, `known`, `at`, optional others).
 
 ## Chunk B: the pass (`aitools_alerts/poster/main.py`, `aitools_alerts/poster/sources.py`)
@@ -101,7 +101,7 @@ Accept: every test above passes; `tests/poster` passes unchanged apart from the 
 
 ## Rollback
 
-Revert the commits. The inventory's two maps are ignored and dropped by 0.8.5.
+Revert the commits. The inventory's two maps are ignored and dropped by 0.8.6.
 
 ## Review dispositions (plan review, fresheyes, gpt-6.2-sol high, snapshot b7bd359)
 
