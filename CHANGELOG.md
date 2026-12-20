@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.7.
+
+What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check reads the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not: an alias counted only when the database's own entry named the CVE. So the poster could set no level on such an entry that a member's check could read, and Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
+
+What changed.
+
+- For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, in the check's second pass, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when the pass's five requests can ask every repository for each.
+- The entry ties its advisory to the alert when its own `cve_id`, or a CVE among its `identifiers`, is the alert's first id. The alert's alias list alone ties nothing, as before.
+- Support only. The check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database.
+- When the repository could not be asked, or gave no answer, a result that is not confirmed is unread, so the alert is read again in the next run, not a day later.
+- The second pass now starts at a place that reaches every alert in turn. It moved five places an hour, which with five or ten waiting alerts was the same place every hour.
+
+What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
+
 A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.7.
 
 What was wrong. A notice leaves the poster's held list when a digest lists it, and admission asks again for a missing advisory reading for seven days only. After that nothing read the source again unless the collector sent the finding again, so a notice whose source came to state more stayed a notice. Hermes GHSA-8hwc-9vw4-p6q9 was admitted while GitHub's database answered 404 and was reviewed on day 8 (CWE-78, CWE-862: high by the rules).

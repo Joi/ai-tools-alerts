@@ -928,9 +928,10 @@ def test_threads_that_keep_failing_do_not_starve_the_rest(tmp_path):
     quiet = adv(id=G1, level="notice")
     n = net((verify.KEV_URL, kev()), (gurl(G1), ghsa(type="malware")))
     go(tmp_path, junk + [quiet], n)
-    assert len(n.calls) == 10 and gurl(G1) not in n.urls  # 1 + 3 x 3: the budget is gone
+    first = [u for u in n.urls if "/repos/" not in u]  # 92pz: the aliases' repository requests are a pass of their own
+    assert len(first) == 10 and gurl(G1) not in n.urls  # 1 + 3 x 3: the budget is gone
     go(tmp_path, junk + [quiet], n, now=NOW + 3600)
-    assert n.urls[10] == gurl(G1)  # never tried goes before tried
+    assert [u for u in n.urls if "/repos/" not in u][10] == gurl(G1)  # never tried goes before tried
     assert one(tmp_path, quiet) == ("contradicted", "below-source")
 
 

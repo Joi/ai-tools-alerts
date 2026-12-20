@@ -4,7 +4,10 @@ Four endpoints, fixed here, and no other URL: the CISA KEV file,
 ``api.github.com/advisories/<GHSA id>``, ``api.osv.dev/v1/vulns/<id>`` and, for a
 GHSA first id the second answered 404 for, the vendor's own advisory at
 ``api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>``
-(ai-tools-alerts#19tb; the repository is the scope file's, ``_Run.repos``).
+(ai-tools-alerts#19tb; the repository is the scope file's, ``_Run.repos``). The same
+address is asked for a GHSA alias of a CVE first id that the second answered 404 for
+(ai-tools-alerts#92pz, ``repo_asks``): the vendor's entry that names that CVE counts
+for the thread, as support only (``run``).
 The id comes from the thread's advisory id and aliases and enters a URL only
 after ``norm_id`` accepted it (``ruleset.source_of`` names its source). No
 URL, title or other text of an event is ever requested.
@@ -39,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import socket
 import threading
@@ -51,7 +55,7 @@ from . import check, ruleset, schema, versions, wire
 from .state import write_json
 
 __all__ = ["KEV_URL", "HOSTS", "LIMITS", "TIMEOUT", "MAX_FETCHES", "MAX_REPO_FETCHES", "MAX_REPOS", "RUN_SECONDS", "FILE",
-           "BOT", "norm_id", "released_id", "url_of", "repo_url", "default_fetch", "state_key", "judge", "summary", "load", "run",
+           "BOT", "norm_id", "released_id", "url_of", "repo_url", "repo_asks", "default_fetch", "state_key", "judge", "summary", "load", "run",
            "result_for", "at_level", "lowering", "support", "allowed_at", "claimed", "Asked", "Unsaved", "TooLarge", "pkey", "scope_of",
            "narrowing", "fixed_stated"]
 
@@ -160,6 +164,27 @@ def repo_url(lookup_id: str, repo: str) -> str:
     if not isinstance(repo, str) or not _REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
         raise ValueError("not a repository")
     return f"{_REPO_API}{repo}/security-advisories/{quote(lookup_id, safe='')}"
+
+
+def repo_asks(first, aliases, repos) -> tuple:
+    """The ids of a thread that its product's repositories ``repos`` may be asked for,
+    each only where the database answers 404 for it. ``first``, ``aliases``: its first
+    id and its published aliases, as ``norm_id`` writes them. The poster and a member's
+    check both go by this, from the thread alone, never from what a machine read before.
+
+    A GHSA first id: that id (ai-tools-alerts#19tb). A CVE first id (ai-tools-alerts#92pz):
+    its GHSA aliases, when it lists at most MAX_ALIASES advisory aliases and one run's
+    MAX_REPO_FETCHES can ask every repository for each of them; with more, none. No
+    other first id, and none with no repository."""
+    if not repos or not isinstance(first, str):
+        return ()
+    if ruleset.source_of(first) == "ghsa":
+        return (first,)
+    if ruleset.source_of(first) != "kev":
+        return ()
+    others = [a for a in dict.fromkeys(aliases) if isinstance(a, str) and a != first and ruleset.source_of(a) != "kev"]
+    asks = tuple(a for a in others if ruleset.source_of(a) == "ghsa")
+    return asks if len(others) <= MAX_ALIASES and len(asks) * len(repos) <= MAX_REPO_FETCHES else ()
 
 
 # ------------------------------------------------------------------ the request
@@ -379,6 +404,18 @@ def _repo_reading(obj, lookup_id: str, repo: str) -> dict:
     cwes |= {_is(_is(c, dict).get("cwe_id"), str) for c in _is(obj.get("cwes"), list, True) or []}
     return {"ghsa_id": lookup_id, "type": None, "withdrawn_at": withdrawn, "repository": repo, "severity": severity,
             "cvss_vector": vector, "cwes": sorted(cwes), "packages": ruleset.ordered(packages)}
+
+
+def _repo_names(obj) -> list:
+    """The CVE ids a repository advisory response states for itself (ai-tools-alerts#92pz):
+    its ``cve_id`` and the CVEs among its ``identifiers``. The vendor's word about which
+    CVE its own advisory is; no other id it names is kept or read on. Anything else in
+    those two fields is passed over and refuses nothing: the reading of a GHSA first id
+    (19tb) is what it was."""
+    listed = obj.get("identifiers") if isinstance(obj, dict) else None
+    named = [obj.get("cve_id")] if isinstance(obj, dict) else []
+    named += [i.get("value") for i in (listed if isinstance(listed, list) else []) if isinstance(i, dict)]
+    return [n for n in named if isinstance(n, str) and ruleset.source_of(norm_id(n)) == "kev"]
 
 
 def _ghsa_reading(obj, lookup_id: str):
@@ -1026,6 +1063,7 @@ class _Run:
         self.absent: set = set()
         self.repo_requests = 0
         self.repo_memo: dict = {}
+        self.repo_open: set = set()  # 92pz: the (id, repo) a request was not made for, or met no answer for
 
     def spent(self) -> bool:
         """The run's 30 seconds are over."""
@@ -1054,44 +1092,64 @@ class _Run:
         return min(TIMEOUT, left)
 
     def repos(self, t) -> tuple:
-        """The repositories a thread's first id is asked of (19tb): for a GHSA first id,
-        those ``spec/scope.json`` lists as an advisory location of a product the thread is
-        judged as (``Ruleset.repositories``), sorted. Never a repository an event names.
-        With more than MAX_REPOS none: which ones a member reads depends on the thread alone."""
-        if ruleset.source_of(t.first) != "ghsa":
-            return ()
+        """The repositories a thread's ids are asked of (19tb): those ``spec/scope.json``
+        lists as an advisory location of a product the thread is judged as
+        (``Ruleset.repositories``), sorted. Never a repository an event names. With more
+        than MAX_REPOS none: which ones a member reads depends on the thread alone."""
         found = sorted({r for name in t.scope.values() if name is not None for r in self.rs.repositories(name)})
         return tuple(found) if len(found) <= MAX_REPOS else ()
 
-    def vendor(self, t) -> dict | None:
-        """The record of the vendor's own advisory for a thread whose first id the database
-        answered 404 for in this run (19tb), or None: no such answer, no repository, no
-        request left, or no 200 that arrived whole, parsed strictly and is a reading the
-        ruleset accepts. Its repositories are asked in order and the first record ends
-        the read; an answer is kept for the run per (id, repository). Nothing is stored
-        and no ETag is sent: each read asks for the body."""
-        if t.first not in self.absent:
+    def asks(self, t) -> tuple:
+        """The ids of thread ``t`` its repositories are asked for in this run: those of
+        ``repo_asks`` that the database answered 404 for and, beside a CVE first id, that
+        count for it on this machine (``_aliases``, nx25): another thread's request for
+        the same id makes it no alias of this one."""
+        counted = self.cache["counted"].get(t.first, ())
+        return tuple(i for i in repo_asks(t.first, t.aliases, self.repos(t))
+                     if i in self.absent and (i == t.first or i in counted))
+
+    def vendor(self, t, i: str | None = None) -> dict | None:
+        """The record of the vendor's own advisory ``i`` (the thread's first id when not
+        given, 19tb; an alias beside a CVE first id, 92pz), which the database answered
+        404 for in this run, or None: no such answer, no repository, no request left, or
+        no 200 that arrived whole, parsed strictly and is a reading the ruleset accepts.
+        Its repositories are asked in order and the first record ends the read; an answer
+        is kept for the run per (id, repository). Nothing is stored and no ETag is sent:
+        each read asks for the body. The record's ``names`` are the CVE ids the entry
+        states for itself (``_repo_names``); its ``lowers`` is false, so nothing is read
+        on from them. ``repo_open`` takes (id, repository) when that request was not made
+        or met no answer: what the entry would say is then not known (``pending``)."""
+        i = t.first if i is None else i
+        if i not in self.absent:
             return None
         for repo in self.repos(t):
-            key = (t.first, repo)
+            key = (i, repo)
             if key not in self.repo_memo:
                 try:
-                    url = repo_url(t.first, repo)
+                    url = repo_url(i, repo)
                 except ValueError:  # a scope file with a repository this reader does not ask: none is read
                     return None
                 got = self._get(url, None, "ghsa", self._spend_repo)
+                if self.how in ("cut", "none"):
+                    self.repo_open.add(key)
                 if self.how == "cut":
                     return None  # no request was made: nothing is known, and nothing kept
                 rec = None
                 if got is not None:
                     try:
-                        rec = _record(self.rs, "ghsa", [_repo_reading(got[2], t.first, repo)], [], None, self.now)
+                        rec = _record(self.rs, "ghsa", [_repo_reading(got[2], i, repo)], _repo_names(got[2]), None,
+                                      self.now)
                     except (_Bad, ruleset.RulesetError, TypeError, AttributeError):
                         rec = None
                 self.repo_memo[key] = rec
             if self.repo_memo[key] is not None:
                 return self.repo_memo[key]
         return None
+
+    def pending(self, t, i: str) -> bool:
+        """Whether a repository of thread ``t`` that was to be asked for ``i`` was not, or
+        gave no answer (92pz): one of its own, whatever another product's answered."""
+        return any((i, repo) in self.repo_open for repo in self.repos(t))
 
     def _get(self, url, etag, source, spend=None):
         """(status, etag, decoded body or None) or None on any failure.
@@ -1203,7 +1261,7 @@ class _Run:
         self.memo[lookup_id] = rec
         return rec
 
-    def thread(self, t: _Target, known_cves, first: dict | None = None) -> dict:
+    def thread(self, t: _Target, known_cves, first: dict | None = None, tied=None, short: bool = False) -> dict:
         """{product key: result} for one thread.
 
         Which other ids are the same advisory is the source's word, never the
@@ -1222,7 +1280,16 @@ class _Run:
         Which aliases of a CVE first id are read, and when the read is complete, is
         ``_aliases``'s rule (nx25), except for a state asked about as a lowering
         (``_Target.asked``): there every listed alias counts, at most MAX_ALIASES of
-        them, each read with a record in this run, and a 404 is a failed read."""
+        them, each read with a record in this run, and a 404 is a failed read.
+
+        ``tied`` (92pz): beside a CVE first id, {alias: the record of the vendor's own
+        entry for it} for aliases the database lacks (``vendor``) whose entry names that
+        CVE. The vendor says, in its own repository, that its advisory is this CVE: the
+        record counts like one the database ties, and stands for the read of an alias
+        the database once tied and has no entry for now. It makes no read whole, and a
+        state asked about as a lowering is never given any. What it may conclude is
+        ``run``'s to hold to support. ``short``: such an entry could not be asked for or
+        gave no answer, so the read is not complete."""
         self.stated = None
         # 19tb: ``first`` given is the vendor's own advisory (``vendor``), for a GHSA first id
         # the database lacks. It is no authority about other ids, so nothing else is read.
@@ -1250,7 +1317,8 @@ class _Run:
         else:
             related = [n for n in first["names"] if n != t.first] if first["lowers"] else []
         if from_kev and not t.asked:
-            complete, whole = self._aliases(t, records, known_cves)
+            complete, whole = self._aliases(t, records, known_cves, tied or {})
+            complete = complete and not short
         else:
             whole = len(related) <= MAX_ALIASES
             for a in related[:MAX_ALIASES]:
@@ -1273,7 +1341,7 @@ class _Run:
                        "whole": whole}
         return {p: t.judge(p, records, complete, self.rs) for p in t.products}
 
-    def _aliases(self, t: _Target, records: list, known_cves) -> tuple:
+    def _aliases(self, t: _Target, records: list, known_cves, vendor=()) -> tuple:
         """Read aliases of a CVE first id and add the records that count to ``records``;
         returns (the read is complete, it is whole) (nx25).
 
@@ -1304,7 +1372,11 @@ class _Run:
         Read: every tied alias; MAX_ALIASES of the unknown ones not waived, longest
         untried first, so those that fail every run cannot keep another from its turn;
         and one of the waived and of the answered ones not tried for RETRY_S (an
-        advisory can come to name the CVE), in a place no other alias can take."""
+        advisory can come to name the CVE), in a place no other alias can take.
+
+        ``vendor`` (92pz): {alias: record} of the vendor's own entries that name the first
+        id, for aliases the database answered 404 for in this run (``thread``). Each is
+        added to ``records``, and is the record of this run for a tied alias."""
         tried, since = self.cache["tried"], self.cache["since"]
         first, now = t.first, self.now
         kept = self.cache["counted"].setdefault(first, [])
@@ -1338,11 +1410,12 @@ class _Run:
         tied = [a for a in aliases if state(a) == "tied"]
         got.update((a, self.memo[a]) for a in tied if a not in got and a in self.memo)  # read for another thread
         records += [got[a] for a in tied if got.get(a) is not None]
+        records += [vendor[a] for a in aliases if a in vendor and got.get(a) is None]
         if any(state(a) == "unknown" and a in tried for a in aliases):
             since.setdefault(first, now)
         # A read the budget did not make leaves the run's reads short of what it set out to
         # read: nothing is judged complete on them (0z4e: no old result under a new time).
-        complete = not any(waits(a) for a in aliases) and all(got.get(a) is not None for a in tied) \
+        complete = not any(waits(a) for a in aliases) and all(got.get(a) is not None or a in vendor for a in tied) \
             and not any(a in self.missed for a in picks)
         # every alias the state lists, not only those that count for the first id
         whole = len(t.others) <= MAX_ALIASES and all(got.get(a) is not None for a in t.others)
@@ -1447,6 +1520,8 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
              if ruleset.source_of(i) == "kev"}
     job = _Run(cache, rs, fetch, now, clock, start)
     took = []  # 19tb: the threads this pass read, in its order
+    cut = None  # 92pz: the thread the pass was cut short on; its result is the one kept below
+    plain: dict = {}  # 92pz: thread key -> what the pass judged from the database and the catalog alone
     for t in waiting:
         if job.spent():
             break
@@ -1454,6 +1529,7 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
         asked = job.requests
         products = job.thread(t, known)
         if job.exhausted:
+            cut = t
             # Not tried in full: its result stays as it was. But a thread that spent
             # requests has had its turn, or it would come first again every run.
             if any(p["why"] == "below-source" for p in products.values()):
@@ -1478,24 +1554,60 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
                     results.get(t.key), products, t.key in again),
                     job.stated, held, False)  # swfe: what was read still refuses a narrowing, and confirms none
             break
+        plain[t.key] = products, job.stated
         kept = _settled(results.get(t.key), products, t.key in again)
         results[t.key] = _entry(now, kept, job.stated, results.get(t.key), kept is products)
     # 19tb: the second pass. A GHSA first id the database answered 404 for is asked of the
     # vendor's repository, after every request above and with its own count, so none of
     # them is displaced or delayed. A thread it reads gets that read's result in place of
     # ``unread``; one it does not reach is asked again next run, as any unread thread is.
-    # They take turns: the pass starts MAX_REPO_FETCHES further on with each hour, so threads
+    # They take turns: the pass starts ``step`` threads further on with each hour, so threads
     # whose repository read fails every run (a signer can post five such) keep no other waiting.
-    asking = [t for t in took if t.first in job.absent and job.repos(t)]
-    turn = (now // 3600 * MAX_REPO_FETCHES) % len(asking) if asking else 0
+    # 92pz: a CVE-first thread is asked for the GHSA aliases the database lacks (``repo_asks``),
+    # which can take up to MAX_REPO_FETCHES requests, so every thread must come first in its
+    # turn: ``step`` is the largest number up to MAX_REPO_FETCHES that shares no factor with
+    # the count. Not a state asked about as a lowering, which no repository entry confirms,
+    # and not the thread the first pass was cut short on.
+    # Support only: beside a CVE first id an entry can make a product's result ``match`` or
+    # ``below-source``, what its fields support, and no other: every other result is what
+    # the database and the catalog gave (``plain``). A vendor's entry that is withdrawn or
+    # states less confirms no withdrawal and denies no support. Nor does it add to the version
+    # ranges kept for the thread (swfe): those stay the first pass's.
+    asking = [t for t in took if job.asks(t) and (ruleset.source_of(t.first) == "ghsa" or not (t.asked or t is cut))]
+    step = next(k for k in range(MAX_REPO_FETCHES, 0, -1) if math.gcd(k, len(asking)) == 1) if asking else 0
+    turn = (now // 3600 * step) % len(asking) if asking else 0
+    late = False
     for t in asking[turn:] + asking[:turn]:
-        if clock() - start >= RUN_SECONDS:
-            break
-        rec = job.vendor(t)
-        if rec is not None:
+        late = late or clock() - start >= RUN_SECONDS  # the run's seconds are over: no request from here on
+        if ruleset.source_of(t.first) == "ghsa":
+            rec = None if late else job.vendor(t)
+            if rec is None:
+                continue
             products = job.thread(t, known, first=rec)
-            kept = _settled(results.get(t.key), products, t.key in again)
-            results[t.key] = _entry(now, kept, job.stated, results.get(t.key), kept is products)
+        else:
+            # Judged again from this run's reads, all memoised (only an alias the first pass
+            # asked the database for is asked here), with the entries that name the CVE.
+            asks = job.asks(t)
+            if late:
+                job.repo_open.update((a, repo) for a in asks for repo in job.repos(t))
+            tied = {a: r for a in (() if late else asks)
+                    if (r := job.vendor(t, a)) is not None and t.first in r["names"]}
+            products, stated = plain[t.key]
+            if any(job.pending(t, a) for a in asks if a not in tied) \
+                    and any(p["result"] != CONFIRMED for p in products.values()):
+                # An entry that could tie an alias went unasked or unanswered, and a result is
+                # not confirmed without it: not final. Unread, so the thread is read again in
+                # the next run (or ``below-source``, which rests on what was read).
+                short = job.thread(t, known, short=True)
+                products = {p: r if r["result"] == CONFIRMED else short[p] for p, r in products.items()}
+            if tied:
+                more = job.thread(t, known, tied=tied)
+                products = {p: more[p] if more[p]["why"] in ("match", "below-source") else r for p, r in products.items()}
+            if products == plain[t.key][0]:
+                continue
+            job.stated = stated
+        kept = _settled(results.get(t.key), products, t.key in again)
+        results[t.key] = _entry(now, kept, job.stated, results.get(t.key), kept is products)
     live = [_Target(adv) for adv in current if adv.posted_by == BOT and norm_id(adv.id) is not None]
     keys = {t.key for t in live}
     ids = {i for t in live for i in t.ids()}
