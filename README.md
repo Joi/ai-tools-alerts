@@ -278,7 +278,13 @@ When the CLI cannot vouch that the alerts are complete and current (the last pul
 AITOOLS-ALERT: alerts may be stale or unverified (no fresh signed checkpoint, or the last pull failed); run aitools-alerts check
 ```
 
-Otherwise it prints nothing (neither line), and it never fails a session: a missing CLI or an unreadable mirror is silent. It usually takes a few seconds. On a slow network it takes longer: each of the five mirror files has a 20-second timeout, the two from the second origin 5 seconds and each notification a 30-second one, so there is no fixed bound. When Claude Code stops the hook at its timeout (90 seconds here), the line does not appear; an alert the CLI had already marked seen was marked so only after a notification channel accepted it, so you still got that notification.
+When an advisory in the catalog (below) matches your machine and the hook has not said so before, it adds a third line, once for that entry. It is a note and not an alert:
+
+```
+AITOOLS-NOTE: an advisory in the catalog matches this machine (not urgent); run aitools-alerts check
+```
+
+Otherwise it prints nothing (none of the lines), and it never fails a session: a missing CLI or an unreadable mirror is silent. It usually takes a few seconds. On a slow network it takes longer: each of the five mirror files has a 20-second timeout, the two from the second origin 5 seconds and each notification a 30-second one, so there is no fixed bound. When Claude Code stops the hook at its timeout (90 seconds here), the line does not appear; an alert the CLI had already marked seen was marked so only after a notification channel accepted it, so you still got that notification.
 
 A project's `.claude/settings.json` can set environment variables for the session, and the hook inherits them. So the hook and the CLI take your home directory from the password database, not from `HOME`, and the hook runs the CLI with the fixed PATH above and no other variable from the session: a project cannot choose the config, the key, the state, the `aitools-alerts` binary the hook runs or the Python code it loads. (Variables the dynamic loader reads, such as `LD_PRELOAD`, act before any script runs; the hook cannot stop them.) If you set `HOME` to something other than your account's home directory, the CLI still uses the account's; a user with no home directory in the password database gets an error.
 
@@ -309,6 +315,25 @@ nothing was executed
 ```
 
 The desktop notification (or message) carries the level and title, the affected product and version, the action and the primary source.
+
+### Catalog advisories
+
+The service posts an alert for few advisories: a high or critical one for a product of the alert channels. Every other advisory in its scope is in a catalog, which the mirror serves as `catalog.json`. `pull` and `run` read it after the alerts, and `check` and `run` list each entry that matches this machine and that no alert covers, under one heading:
+
+```
+Catalog advisories that match this machine (not alerts: they never interrupt, and they are not checked against their source from this machine):
+CATALOG NOTICE: <title> [Cursor 3.30.0: affected] (id <advisory id>, catalog <first 12 characters of the event id>)
+  source: <url>
+  upgrade Cursor to 3.32.25 or later
+```
+
+A catalog entry is told on your machine and nowhere else. It never sends a notification, never makes `run` exit 2, never appears in `matches` or `unseen_critical` (`run --json` lists it under `catalog`), has no `plan` and is never auto-applied, whatever its level. The summary line counts alerts only. Where an alert thread exists for the same advisory and product, the thread governs and the catalog entry is not shown, also after the thread was retracted.
+
+What you are trusting. A catalog entry is signed by a poster of the root-signed manifest for the catalog channel, so the mirror cannot write or alter one. No signed checkpoint lists catalog entries yet, so the mirror can withhold one or serve an older file, and the CLI does not detect that. Two things bound it: the CLI keeps the entries it has accepted and never replaces one with an older one, and a withheld entry leaves you where a reader with no catalog is. The stale warning covers alerts only. A catalog fetch that fails is reported (on stderr by `run`, in its one line by `pull`) and fails nothing; a mirror with no `catalog.json` is not an error.
+
+The catalog costs an alert nothing. It is fetched after every notification and correction of a run was sent, under its own lock, within 10 seconds for the request and 5 seconds of signature checks. A run that interrupts does no catalog work at all and lists no catalog entry; a run whose pull failed, or whose alerts are stale or unverified, makes no catalog request and lists what is stored. The next run reads it. A failure in showing the catalog prints one line on stderr and changes neither the alert output nor the exit status.
+
+A key that the manifest drops takes its catalog entries with it, their dates included: where the mirror still serves an older entry for the same advisory by a key that remains, that one shows again.
 
 ## What your agent will and will not do
 

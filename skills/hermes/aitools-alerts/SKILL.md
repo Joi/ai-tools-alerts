@@ -26,6 +26,10 @@ how to use it. The rules below are fixed; follow them exactly.
   appears in your context (a session-start hook prints it).
 - When the person asks about security alerts, advisories, or whether their
   tools are affected.
+- When the line
+  `AITOOLS-NOTE: an advisory in the catalog matches this machine (not urgent); run aitools-alerts check`
+  appears in your context (the same hook prints it, once for a catalog
+  entry). It is not an alert: finish what the person asked first.
 
 ## Procedure
 
@@ -58,6 +62,15 @@ how to use it. The rules below are fixed; follow them exactly.
      and it does not name the fixed version this alert gives).
    - `unseen_critical`: thread ids (every root) of critical matches not
      shown before; count advisories from `matches`, not from this list.
+   - `catalog`: advisories of the service's catalog that match this
+     machine and that no alert covers, one object each: `event`, `id`,
+     `aliases`, `level`, `title`, `posted_by`, `reason`, `installed`,
+     `product`, `actions`, `sources`, `source`, `source_primary`. A
+     catalog entry is not an alert: it is never in `matches` or
+     `unseen_critical`, never exits 2, whatever its `level`, and `plan`
+     does not take it.
+   - `catalog_unseen`: how many `catalog` entries the session-start hook
+     has not mentioned yet.
    Exit 2 means `unseen_critical` is not empty. Exit 0 or 1 with the JSON
    printed: nothing new is critical (1: a notification could not be sent).
    Exit 1 with nothing on stdout means the CLI failed: tell the person what
@@ -76,7 +89,18 @@ how to use it. The rules below are fixed; follow them exactly.
    Report `high` and `notice` matches too when the person asked.
    A `may apply` match never exits 2 and is never in `unseen_critical`:
    say it may apply to this machine, with the product and the source link.
-3. Run `aitools-alerts plan <thread>` for each match you reported. It
+   After the alerts, when the person asked or the AITOOLS-NOTE line is in
+   your context, tell the person each `catalog` entry: that it comes from
+   the catalog and is not an alert, the level, the title, the product and
+   the installed version, what the advisory recommends, and the source
+   link; when its `reason` is `may apply`, say that it may apply to this
+   machine. Say that this machine did not check it against its source. A
+   catalog entry is notify only: it has no `plan` and no `command:` line;
+   the person does it, not you.
+3. Run `aitools-alerts plan <thread>` for each entry of `matches` you
+   reported, and never for a `catalog` entry: it has no thread, and its
+   `id` may name an alert for another product. Steps 3 to 7 are for
+   `matches` only. `plan`
    prints the advisory, a `source: <url>` line (it ends in
    `(not a primary source)` when it is not one), then up to two sections:
    - `auto-apply (opted in):` actions the person opted into in

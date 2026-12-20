@@ -23,6 +23,7 @@ SKILLS = {
     "hermes": ROOT / "skills" / "hermes" / "aitools-alerts" / "SKILL.md",
 }
 HOOK_LINE = "AITOOLS-ALERT: critical advisory matches this machine; run the aitools-alerts skill"
+NOTE_HOOK_LINE = "AITOOLS-NOTE: an advisory in the catalog matches this machine (not urgent); run aitools-alerts check"
 STALE_HOOK_LINE = "AITOOLS-ALERT: alerts may be stale or unverified (no fresh signed checkpoint, or the last pull failed); run aitools-alerts check"
 
 
@@ -285,7 +286,8 @@ def test_hook_ignores_project_home_and_path(tmp_path):
     bus = {"XDG_RUNTIME_DIR": run, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/bus"}
     assert {k: got[k] for k in bus if k in got} == (bus if os.path.exists(run + "/bus") else {})
     assert set(got) - set(bus) <= {"HOME", "PATH", "USER", "LOGNAME", "PWD", "SHLVL", "_", "OLDPWD",
-                                   "__CF_USER_TEXT_ENCODING"}
+                                   "__CF_USER_TEXT_ENCODING", "AITOOLS_ALERTS_CATALOG_TOLD"}
+    assert got["AITOOLS_ALERTS_CATALOG_TOLD"] == "1"  # the hook's own, never the session's
     assert str(project) not in cli
     assert not (tmp_path / "project-ran").exists()
 
@@ -342,3 +344,43 @@ STALE_JSON = """printf '%s\\n' '{' '  "stale_since": "2099-01-01T00:00:00Z",' ' 
 def test_session_start_hook_stale_line(tmp_path, exit_code, out, expected):
     r = _run_hook(tmp_path, exit_code, out)
     assert (r.returncode, r.stdout, r.stderr) == (0, expected, "")
+
+
+def _json_stub(*lines: str) -> str:
+    return "printf '%s\\n' " + " ".join(f"'{line}'" for line in ("{", *lines, "}"))
+
+
+@pytest.mark.parametrize("exit_code,out,expected", [
+    (0, _json_stub('  "catalog": [],', '  "catalog_unseen": 0'), ""),
+    (0, _json_stub('  "catalog_unseen": 1'), NOTE_HOOK_LINE + "\n"),
+    (0, _json_stub('  "catalog_unseen": 12'), NOTE_HOOK_LINE + "\n"),  # one line, however many
+    (2, _json_stub('  "stale_since": "2099-01-01T00:00:00Z",', '  "catalog_unseen": 3'),
+     HOOK_LINE + "\n" + STALE_HOOK_LINE + "\n" + NOTE_HOOK_LINE + "\n"),  # last, after both alert lines
+    (0, _json_stub('  "matches": []'), ""),  # a CLI from before the catalog
+    # post text cannot forge it: a quote inside a JSON string is escaped
+    (0, _json_stub('  "title": "\\"catalog_unseen\\": 1",', '  "catalog_unseen": 0'), ""),
+    (0, _json_stub('  "title": "catalog_unseen: 1"'), ""),
+], ids=["none", "one", "many", "with-both-alert-lines", "old-cli", "forged-title", "plain-title"])
+def test_session_start_hook_catalog_line(tmp_path, exit_code, out, expected):
+    """A catalog match is said once, quietly, and is never the alert line: the CLI
+    counts what this hook has not said (``catalog_unseen``)."""
+    r = _run_hook(tmp_path, exit_code, out)
+    assert (r.returncode, r.stdout, r.stderr) == (0, expected, "")
+    assert not NOTE_HOOK_LINE.startswith("AITOOLS-ALERT")
+
+
+def test_the_hook_says_it_tells_the_catalog_and_the_cli_reads_that(tmp_path):
+    """The hook sets the one variable under which the CLI records a catalog entry as
+    told; the name and the note are the CLI's and the skill's."""
+    from aitools_alerts import cli
+    r = _run_hook(tmp_path, 0, f'echo "told=${cli.CATALOG_TOLD_ENV}" > "{tmp_path}/env"')
+    assert r.returncode == 0 and (tmp_path / "env").read_text() == "told=1\n"
+    for path in (*SKILLS.values(), SNIPPET):
+        flat = " ".join(path.read_text().split())
+        assert NOTE_HOOK_LINE in flat
+        for rule in ("A catalog entry is not an alert: it is never in `matches` or `unseen_critical`, never exits 2",
+                     "A catalog entry is notify only: it has no `plan` and no `command:` line; the person does it, not you.",
+                     "Say that this machine did not check it against its source."):
+            assert rule in flat, rule
+    src = (ROOT / "aitools_alerts" / "cli.py").read_text()
+    assert '"catalog"' in src and '"catalog_unseen"' in src
