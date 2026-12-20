@@ -1159,14 +1159,20 @@ class Run:
         file's (``Config.admit_turn_free``), is said and costs the next run its place,
         never this run its work."""
         evs = [rules.evidence(c, scope, self.page) for c, scope in pairs]
-        asks = [i for ev in evs if ev.structured and ev.ghsa and (i := rules.ghsa_lookup(ev.ghsa)) is not None]
+        # m50q: each id with the repositories of every product whose page confirmed it, so
+        # an id two products share is read for both in its own turn, not for the first alone
+        asks: dict = {}
+        for (_, scope), ev in zip(pairs, evs):
+            if (i := self._asks(ev)) is not None and (repos := self._repos(scope.name)) not in asks.setdefault(i, []):
+                asks[i].append(repos)
         self.asked = set(asks)  # for the line about unread ids: these came from pages, through ghsa_lookup
         path = self.config.admit_turn if self.config.admit_turn_free() else None
         after, seen = sources.load_turn(path) if path is not None else (None, frozenset())
         made, place = set(), after
         for i in sources.in_turn(asks, after, seen):
             before = self.api.requests
-            self._admit_read(i)
+            for repos in asks[i]:
+                self._admit_read(i, repos)
             if self.api.requests > before:
                 made.add(i)
                 if i in seen:
@@ -1183,6 +1189,28 @@ class Run:
                 _say(f"admission's place among the advisory reads not kept ({type(e).__name__}): "
                      "the next run asks for the same ids first")
         return [(a, scope) for (c, scope), ev in zip(pairs, evs) if (a := self.admit(c, scope, ev)) is not None]
+
+    @staticmethod
+    def _asks(ev) -> str | None:
+        """The advisory id the page of ``ev`` confirmed, as the API is asked for it, or None."""
+        return rules.ghsa_lookup(ev.ghsa) if ev.structured and ev.ghsa else None
+
+    @staticmethod
+    def _repos(product) -> tuple:
+        """m50q: the repositories whose own advisory is read for a first id the database
+        lacks: those ``spec/scope.json`` lists as an advisory location of the product a
+        post names (``Ruleset.repositories``; for a thread under a former name, of every
+        product it stands for), and none when there are more than a member's check asks
+        (``verify._Run.repos``). Never a repository an event or a page names."""
+        found = ruleset.load().repositories(product)
+        return found if len(found) <= verify.MAX_REPOS else ()
+
+    def _thread_read(self, e, lane):
+        """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id, and
+        no other, is read from the vendor's repository where the database has no entry,
+        as a member's check reads it (19tb): by the name the thread was posted under."""
+        first, repos = recompute.lookup_id(e.advisory.get("id")), self._repos(e.scope)
+        return lambda i: self.api.read(i, lane, repos if i == first else ())
 
     def admit(self, c, scope, ev=None):
         """c as an authoritative source states it, or None (h340). The candidate is a
@@ -1254,7 +1282,10 @@ class Run:
         severity = "; ".join(x for x in (ev.severity, title if ev.url else None) if x) or None
         text = candidates._title(ev.text, candidates._Hosts(candidates.FLEET_HOSTS), candidates.MAX_SOURCE_TEXT) \
             if ev.url and ev.text else c.source_text if ev.kev else None  # c6ak: wording only
-        readings = rules.readings_for(c, ev, self._admit_read)  # s6mt: what the level can rest on, as fields
+        # s6mt: what the level can rest on, as fields. m50q: from the vendor's repository where
+        # the database has no entry for the id its page confirmed (``_tied`` then keeps such a
+        # reading only for the first id of the post, the one a member's check asks a repository for).
+        readings = rules.readings_for(c, ev, lambda i: self._admit_read(i, self._repos(scope.name)))
         if ev.structured and ev.ghsa and not any(r[0] == "ghsa" for r in readings) and not self.is_synthetic(c):
             # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
             # candidate goes on as its other evidence rates it, and is admitted again each
@@ -1346,9 +1377,11 @@ class Run:
         return any(self._held_for(old, ids) is not None or any(f"{old}|{k}" in self.state["digested"] for k in keys)
                    for old in getattr(scope, "formerly", ()))
 
-    def _admit_read(self, i):
-        """An advisory read for a candidate: the ``admit`` lane, which no thread's read spends."""
-        return self.api.read(i, "admit")
+    def _admit_read(self, i, repos=()):
+        """An advisory read for a candidate: the ``admit`` lane, which no thread's read spends.
+        ``repos`` (m50q): the repositories asked when the database has no entry, given only
+        for the id a vendor's page confirmed (``admit``); every other read is the database's."""
+        return self.api.read(i, "admit", repos)
 
     def _tied(self, c, entry=None):
         """c with only the ``ghsa`` readings the source ties to the first id of its
@@ -1361,8 +1394,11 @@ class Run:
         first = recompute.lookup_id(entry.advisory.get("id") if entry is not None else c.id)
         aliases = recompute.published_aliases(entry) if entry is not None else \
             [x for x in map(recompute.lookup_id, c.aliases) if x is not None]
-        keep = tuple(r for r in c.readings if r[0] != "ghsa"
-                     or sources.tied(first, json.loads(r[1]).get("ghsa_id"), self._admit_read, aliases))
+        # m50q: a reading from a vendor's repository (the database had no entry this run) counts
+        # only as the first id's own: a member's check reads every other id from the database.
+        keep = tuple(r for r in c.readings if r[0] != "ghsa" or (
+            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), self._admit_read, aliases)
+            and (i == first or not self.api.absent(i))))
         return c if keep == tuple(c.readings) else replace(c, readings=keep)
 
     def _rate(self, c, scope, entry):
@@ -2116,10 +2152,7 @@ class Run:
                 recompute.pause(st, root)
                 continue
             self.judged.add(root)
-            lane = "wait" if root in st["dwell"] else "rest"
-
-            def read(i, lane=lane):
-                return self.api.read(i, lane)
+            read = self._thread_read(e, "wait" if root in st["dwell"] else "rest")
             info: dict = {}
             verdict = recompute.judge(e, scope, self.copy, rs, st, self.now, read, info)
             if info.get("known"):
@@ -2169,10 +2202,7 @@ class Run:
         scope = rules.scope_named(e.scope, former=True)
         if scope is None:
             return
-        lane = "wait" if root in self.rc["dwell"] else "rest"
-
-        def read(i):
-            return self.api.read(i, lane)
+        read = self._thread_read(e, "wait" if root in self.rc["dwell"] else "rest")
         out, cves = recompute.outlived(e, scope, self.copy, rs, self.rc, read, turn)
         theirs = {_base(i) for i, _ in out} | {_base(i) for i in cves}
         known = [e.advisory.get("id"), *(e.advisory.get("aliases") or ()), *e.aliases]
@@ -2241,7 +2271,7 @@ class Run:
         """jsje: a busy thread this run's reads raise supersedes the lower-priority
         work in its way (``yields``), and is then judged like any other."""
         lane = "wait" if e.root_event_id in self.rc["dwell"] else "rest"  # 3qyq: as _judge reads it
-        level = recompute.raised(e, scope, self.copy, rs, lambda i: self.api.read(i, lane))
+        level = recompute.raised(e, scope, self.copy, rs, self._thread_read(e, lane))
         return level is not None and self.yields(e, level) and not self.busy(e.aliases, e.scope, passing=True)
 
     def recompute(self, trust_root=TRUST_ROOT_PUBKEY, fetch=None):

@@ -12,7 +12,7 @@ from aitools_alerts import ruleset, schema, verify
 from aitools_alerts.poster import inputs, recompute, sources
 from aitools_alerts.poster.ledger import Entry
 
-from advisories import Api, ghsa_json, osv_json, plain
+from advisories import REPOS, Api, ghsa_json, osv_json, plain, repo_json
 from test_main import FakeKEV, T0, env, finding, kev_item  # noqa: F401  (env is a fixture)
 from test_recompute import catalog, kc, levels
 
@@ -411,10 +411,11 @@ def threads(env, n, **api):
 
 
 def test_reads_that_keep_failing_do_not_keep_another_thread_unread(env):
-    """Fourteen threads share the ten reads of their lane; thirteen answer 404 for ever.
-    The order starts one thread further on each hour, so in fourteen hours every thread
-    has been asked for, ten a run, and the one whose advisory comes to support critical
-    is raised whichever place it holds."""
+    """Fourteen threads share the ten requests of their lane; thirteen answer 404 for ever.
+    A 404 from the database costs a second request, to the vendor's repository (m50q), so
+    five threads are asked for a run. The order starts one thread further on each hour, so
+    in fourteen hours every thread has been asked for, and the one whose advisory comes to
+    support critical is raised whichever place it holds."""
     ids, h = threads(env, 14)
     for i in ids:
         env.api.put(i, 404)
@@ -422,13 +423,14 @@ def test_reads_that_keep_failing_do_not_keep_another_thread_unread(env):
     for k in range(h, h + 14):
         before = len(env.api.calls)
         assert levels(run(env, k)) == []
+        assert len(env.api.calls) - before == sources.LANE_READS
         now = {u.rsplit("/", 1)[1] for u in env.api.calls[before:]}
         per_run.append(len(now))
         asked |= now
-    assert per_run == [10] * 14 and asked == set(ids)  # a fixed order would leave four never asked
+    assert per_run == [5] * 14 and asked == set(ids)  # a fixed order would leave nine never asked
     target = ids[-1]
     skipped = [k for k in range(h + 14, h + 28) if target not in _asked_in(env, k)]
-    assert len(skipped) == 4  # four hours in fourteen it is past the tenth place
+    assert len(skipped) == 9  # nine hours in fourteen it is past the fifth place
     env.api.put(target, ghsa_json(target, type="malware"))
     raised = [k for k in range(h + 28, h + 42) if levels(run(env, k)) == [{"level": "critical"}]]
     assert len(raised) == 1 and [e["level"] for e in entries(env)].count("critical") == 1
@@ -640,9 +642,9 @@ def requests(monkeypatch):
     """[(lane, id)] of the advisory requests made, in order, across the runs of a test."""
     made, real = [], sources.Reader.read
 
-    def read(self, lookup_id, lane="rest"):
+    def read(self, lookup_id, lane="rest", repos=()):
         before = self.requests
-        got = real(self, lookup_id, lane)
+        got = real(self, lookup_id, lane, repos)
         if self.requests > before:
             made.append((lane, lookup_id))
         return got
@@ -763,9 +765,9 @@ def test_an_unread_id_that_a_response_named_is_counted_and_not_printed(env, caps
         env.api.put(i, ghsa_json(i, **WEAK))
     real = sources.Reader.read
 
-    def read(self, lookup_id, lane="rest"):
+    def read(self, lookup_id, lane="rest", repos=()):
         self.unread.add("MAL-2026-what-a-response-said")
-        return real(self, lookup_id, lane)
+        return real(self, lookup_id, lane, repos)
     monkeypatch.setattr(sources.Reader, "read", read)
     _record(env, ids)
     run(env, 0)
@@ -883,3 +885,157 @@ def test_candidates_whose_pages_fail_by_turns_do_not_keep_the_rest_unread(env, r
         run(env, h)
         asked |= set(_admitted(requests, since))
     assert set(ids[20:]) <= asked
+
+
+# ---------------------------------------------------------------- ai-tools-alerts#m50q: the vendor's repository entry
+
+R = "anthropics/claude-code"
+GH_G, REPO_G = "https://api.github.com/advisories/" + G, f"{REPOS}{R}/security-advisories/{G}"
+
+
+def vendor_read(answer, db=404, repos=(R,)):
+    """The thread lanes' read of first id G where the database answers ``db`` and the repository ``answer``."""
+    api = Api(**{G: db})
+    api.put_repo(R, G, answer)
+    reader = sources.Reader(api)
+    return lambda i: reader.read(i, "rest", repos if i == G else ())
+
+
+def test_a_thread_the_database_lacks_is_judged_from_the_vendors_entry():
+    assert support(thread(), vendor_read(repo_json(G, R))) == ("high", True, set(), set(), False)
+    assert support(thread(), vendor_read(repo_json(G, R, **WEAK)))[:2] == ("notice", True)  # a whole read that states less
+    assert support(thread(), vendor_read(repo_json(G, R, withdrawn_at=WHEN)))[:2] == (ruleset.NONE, True)
+    for failed in (404, 500, 429, OSError("timed out"), b"{", repo_json(G2, R), repo_json(G, R, state="draft")):
+        assert support(thread(), vendor_read(failed)) == (ruleset.NONE, False, set(), set(), False)
+    assert support(thread(), vendor_read(repo_json(G, R), repos=())) == (ruleset.NONE, False, set(), set(), False)
+    # the database's entry wins, and any answer of its but a 404 asks no repository
+    assert support(thread(), vendor_read(repo_json(G, R), db=ghsa_json(G, **WEAK)))[:2] == ("notice", True)
+    assert support(thread(), vendor_read(repo_json(G, R), db=503))[:2] == (ruleset.NONE, False)
+
+
+def test_beside_a_vendors_entry_a_published_cve_is_an_id_the_poster_cannot_judge():
+    """A member's check reads no alias beside a vendor's entry and can confirm the thread.
+    The poster still counts the CVE it published as unread: it raises and never lowers."""
+    read = vendor_read(repo_json(G, R, cve=CVE))
+    assert support(thread((G, CVE)), read, catalog("v")) == ("high", False, set(), set(), False)
+    assert support(thread((G, CVE)), vendor_read(repo_json(G, R, cve=CVE, **WEAK)), catalog("v"))[:2] == ("notice", False)
+
+
+def test_a_cve_first_thread_asks_no_repository():
+    api = Api(**{G: 404})
+    api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    reader = sources.Reader(api)
+    e = thread((CVE, G))
+    first = recompute.lookup_id(e.advisory["id"])
+    got = support(e, lambda i: reader.read(i, "rest", (R,) if i == first else ()), catalog("v"))
+    assert got[:2] == (ruleset.NONE, False) and api.calls == [GH_G]
+
+
+def test_a_vendors_entry_posts_at_high_where_the_database_has_none(env):
+    """Acceptance: the page confirms the id, the database answers 404, the repository's
+    fields rate high: a root at high with a claim, and a member's check confirms it."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R))
+    env.collector([finding(severity="moderate")])
+    relay = run(env, 0)
+    (e,) = entries(env)
+    assert e["level"] == "high" and e["floor"] == "notice" and [c[0] for c in relay.calls if c[1] is None] == ["feed"]
+    assert env.api.calls == [GH_G, REPO_G]  # admission's two requests serve the recompute
+    assert e["claim"] and member(env, e)["claude-code\nClaude Code"]["result"] == "confirmed"
+    assert hours(env, 1, 3) == []
+
+
+@pytest.mark.parametrize("answer", [404, 500, OSError("timed out"), repo_json(G2, R)], ids=lambda a: str(a)[:12])
+def test_a_repository_that_does_not_answer_leaves_admission_as_it_was(env, answer):
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, answer)
+    env.collector([finding(severity="moderate")])
+    relay = run(env, 0)
+    assert relay.calls == [] and entries(env) == [] and len(env.state()["held"]) == 1
+    assert [d["id"] for d in env.state()["deferred"]] == [G]  # admitted again for a week, as for a failed database read
+    env.api.put_repo(R, G, repo_json(G, R))
+    relay = run(env, 1)
+    assert [c[0] for c in relay.calls if c[1] is None] == ["feed"] and entries(env)[0]["level"] == "high"
+
+
+def test_a_vendors_entry_that_states_less_lowers_only_by_the_waits_rules(env):
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R))
+    env.collector([finding(severity="moderate")])
+    run(env, 0)
+    root = entries(env)[0]["root_event_id"]
+    for answer in (404, 500):  # the entry gone or failing: unknown, no wait
+        env.api.put_repo(R, G, answer)
+        assert hours(env, 1, 3) == [] and state(env)["dwell"] == {}
+    env.api.put_repo(R, G, repo_json(G, R, **WEAK))
+    assert hours(env, 4, 6) == [] and state(env)["dwell"][root]["held"] == 2 * HOUR
+    assert entries(env)[0]["level"] == "high"
+    assert hours(env, 7, 27) == [] and hours(env, 28, 30) == [(28, "notice")]  # 24 hours of whole reads, as ny5g rules
+
+
+def test_a_repository_reading_of_another_id_is_not_tied_to_the_thread():
+    """The first id's database entry names G2, which only a repository has. A member's
+    check reads G2 from the database and finds nothing: the reading counts for nothing."""
+    from aitools_alerts.poster import candidates, main
+
+    def tied(g2_db):
+        api = Api(**{G: ghsa_json(G, identifiers=[G2], **WEAK), G2: g2_db})
+        api.put_repo(R, G2, repo_json(G2, R))
+        r = main.Run.__new__(main.Run)
+        r.api = sources.Reader(api)
+        got = [r.api.read(G, "admit"), r.api.read(G2, "admit", (R,))]
+        c = candidates.Candidate(
+            id=G, aliases=(G2,), product_text="Claude Code", advisory_severity=None, local_level_hint=None,
+            exploited=False, trojanized=False, injection_exec=False, fixed="2.1.0", affected=None, sources=(),
+            observed_at=None, readings=tuple(("ghsa", json.dumps(g.fields)) for g in got))
+        return [json.loads(text)["ghsa_id"] for _, text in r._tied(c).readings]
+    assert tied(404) == [G] and tied(ghsa_json(G2)) == [G, G2]
+
+
+def test_an_id_two_products_share_is_read_for_both_in_its_own_turn(env):
+    """One advisory id that two vendors' pages confirm, in a lane that twelve failing reads
+    keep full. Asked for the first product alone, the second product's repository was
+    asked only after every turn was taken, which was never."""
+    from pages import advisory_page
+
+    busy = [f"GHSA-aaaa-bbbb-ee{k:02d}" for k in range(12)]
+    for i in busy:
+        env.api.put(i, 503)
+    env.api.put(G, 404)
+    env.api.put_repo("cursor/cursor", G, repo_json(G, "cursor/cursor", packages=[("other", "Cursor", "< 3.0.0", "3.0.0")]))
+    there = f"https://github.com/cursor/cursor/security/advisories/{G}"
+    env.pages.put(there, advisory_page(G, package="Cursor", ecosystem=None, affected="< 3.0.0", patched="3.0.0",
+                                       repo="cursor/cursor"))
+    record = [finding(fid=i, severity="moderate", fixed=f"2.4.{k}") for k, i in enumerate(busy)]
+    record += [finding(severity="moderate"), finding(product="cursor-agent", severity="moderate", fixed=None, sources=(there,))]
+    for h in range(5, 9):
+        env.collector(record)
+        run(env, h)
+    assert [(e["scope"], e["level"]) for e in entries(env)] == [("Cursor", "high")]
+    asked = [u for u in env.api.calls if "/repos/" in u]
+    assert f"{REPOS}cursor/cursor/security-advisories/{G}" in asked and f"{REPOS}{R}/security-advisories/{G}" in asked
+
+
+def test_a_failed_read_of_the_vendors_entry_costs_a_wait_its_two_hours_and_no_more(env):
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R))
+    env.collector([finding(severity="moderate")])
+    run(env, 0)
+    env.api.put_repo(R, G, repo_json(G, R, **WEAK))
+    assert hours(env, 1, 20) == []
+    env.api.put_repo(R, G, 500)
+    assert hours(env, 21, 21) == []
+    env.api.put_repo(R, G, repo_json(G, R, **WEAK))
+    assert hours(env, 22, 26) == [] and hours(env, 27, 30) == [(27, "notice")]  # as for the database's entry
+
+
+def test_a_vendors_entry_never_lowers_below_what_the_page_gave(env):
+    """The prose floor holds for a repository reading as for any: a thread at high by its
+    page's words stays at high when the vendor's entry states a notice's worth."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R, **WEAK))
+    env.collector([finding()])  # remote code execution, in the page's own words
+    run(env, 0)
+    (e,) = entries(env)
+    assert (e["level"], e["floor"]) == ("high", "high")
+    assert hours(env, 1, 40) == [] and entries(env)[0]["level"] == "high"

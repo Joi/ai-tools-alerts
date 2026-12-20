@@ -1,15 +1,19 @@
 """The poster's reads of GitHub's advisory database and of OSV (ai-tools-alerts#3qyq).
 
-Two endpoints and no other URL, both fixed in ``aitools_alerts.verify``:
-``api.github.com/advisories/<GHSA id>`` and ``api.osv.dev/v1/vulns/<id>``. The
-request, the limits and the field builders are the member's own (``verify``), so the
-poster and a member's check build the same reading from one response.
+Three endpoints and no other URL, all fixed in ``aitools_alerts.verify``:
+``api.github.com/advisories/<GHSA id>``, ``api.osv.dev/v1/vulns/<id>`` and, for a GHSA id
+the first answered 404 for, the vendor's own advisory at
+``api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>`` (ai-tools-alerts#m50q,
+as the member's check since 19tb; the repository is the scope file's, never text of an
+event or a page). The request, the limits and the field builders are the member's own
+(``verify``), so the poster and a member's check build the same reading from one response.
 
 ``Reader.read`` gives a ``Read`` or None. None is ``unknown``: the id is not one a
 lookup uses, the lane's share is spent, or the request did not end in a 200 whose
 body arrived whole, parsed strictly and is a reading the ruleset accepts. A timeout,
 a 3xx (no redirect is followed), 403, 404, 429 and 5xx are all None, and a 404 is
-never a withdrawal. Nothing is kept between runs and nothing a response says is printed.
+never a withdrawal: with no repository to ask, or none that answers, it is unknown.
+Nothing is kept between runs and nothing a response says is printed.
 
 A run makes at most ``LANE_READS`` requests, in at most ``LANE_SECONDS`` spent inside
 them, in each of three
@@ -59,6 +63,7 @@ def advisory_id(i) -> str | None:
     return i
 
 
+_SPENT = object()  # ``Reader._timed``: the lane's share was used up, no request was made
 MAX_SEEN = 2000  # the ids the turn file remembers having asked for; a record holds far fewer at a time
 
 
@@ -121,6 +126,8 @@ class Reader:
         self._fetch = fetch if fetch is not None else (lambda *a: verify.default_fetch(*a))
         self._clock, self._rs = clock, rs
         self._memo: dict = {}
+        self._absent: set = set()  # m50q: the GHSA ids the database answered 404 for in this run
+        self._vendor: dict = {}  # m50q: (id, repository) -> what that repository's entry gave, a Read or None
         self._lanes: dict = {}  # lane -> [requests, seconds spent inside them]
         self.requests = 0
         self.unread: set = set()  # ids not asked for: their lane's share was spent
@@ -136,33 +143,73 @@ class Reader:
         self.requests += 1
         return min(TIMEOUT, left)
 
-    def read(self, lookup_id, lane: str = "rest") -> Read | None:
+    def read(self, lookup_id, lane: str = "rest", repos=()) -> Read | None:
         """The read of ``lookup_id``, asked for at most once a run (a failed read is not
-        tried again in it). Never raises."""
+        tried again in it). Never raises.
+
+        ``repos`` (m50q): the repositories ``spec/scope.json`` lists as an advisory location
+        of the product the id is read for (``Ruleset.repositories``), given only for the
+        first id of a post. When the database answered 404 for a GHSA id, each is asked
+        for its own entry, in order, and the first good read is the answer
+        (``verify._Run.vendor``). With more than ``verify.MAX_REPOS`` none is asked."""
         i = advisory_id(lookup_id)
         if i is None or lane not in LANES:
             return None
-        if i in self._memo:
+        if i not in self._memo:
+            got = self._timed(lane, i, lambda timeout: self._get(i, timeout))
+            if got is _SPENT:
+                return None  # not memoised: another lane may still ask
+            self._memo[i] = got
+        if self._memo[i] is not None or i not in self._absent:
             return self._memo[i]
+        if not isinstance(repos, tuple) or not 0 < len(repos) <= verify.MAX_REPOS:
+            return None
+        for repo in repos:
+            if (i, repo) not in self._vendor:
+                got = self._timed(lane, i, lambda timeout, repo=repo: self._get(i, timeout, repo))
+                if got is _SPENT:
+                    return None
+                self._vendor[i, repo] = got
+            if self._vendor[i, repo] is not None:
+                return self._vendor[i, repo]
+        return None
+
+    def absent(self, lookup_id) -> bool:
+        """Whether the database answered 404 for the id in this run (m50q): a ``Read`` of
+        it is then a vendor's repository entry, which a member's check reads for the
+        first id of a post and for no other."""
+        return lookup_id in self._absent
+
+    def _timed(self, lane: str, i: str, ask):
+        """``ask(timeout)`` as one request of ``lane``; ``_SPENT``, with ``i`` unread, when
+        the lane's share is used up."""
         timeout = self._spend(lane)
         if timeout is None:
             self.unread.add(i)
-            return None  # not memoised: another lane may still ask
+            return _SPENT
         self.unread.discard(i)
         start = self._clock()
-        self._memo[i] = got = self._get(i, timeout)
+        got = ask(timeout)
         # Only the time inside its own requests: a candidate's page fetch between two
         # reads is not the lane's, or five slow vendor pages would end admission's reads.
         self._lanes[lane][1] += max(0.0, self._clock() - start)
         return got
 
-    def _get(self, i: str, timeout: float) -> Read | None:
+    def _get(self, i: str, timeout: float, repo: str | None = None) -> Read | None:
+        """The database's entry for ``i``, or (m50q) ``repo``'s own. A repository entry
+        names no other id and has no say about a product whose repository it is not."""
         source = ruleset.source_of(i)
         try:
-            status, _etag, body = self._fetch(verify.url_of(i), None, verify.LIMITS[source], timeout)
+            url = verify.url_of(i) if repo is None else verify.repo_url(i, repo)
+            status, _etag, body = self._fetch(url, None, verify.LIMITS[source], timeout)
+            if repo is None and source == "ghsa" and type(status) is int and status == 404:
+                self._absent.add(i)
             if type(status) is not int or status != 200 or type(body) is not bytes or len(body) > verify.LIMITS[source]:
                 return None
-            fields, named = (verify._ghsa_reading if source == "ghsa" else verify._osv_reading)(verify._strict(body), i)
+            if repo is not None:
+                fields, named = verify._repo_reading(verify._strict(body), i, repo), []
+            else:
+                fields, named = (verify._ghsa_reading if source == "ghsa" else verify._osv_reading)(verify._strict(body), i)
             rec = verify._record(self._rs or ruleset.load(), source, [fields], named, None, 0)
             return Read(source=source, fields=fields, support=rec["support"], lowers=rec["lowers"],
                         names=tuple(rec["names"]))
