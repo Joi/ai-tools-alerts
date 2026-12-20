@@ -712,7 +712,8 @@ def test_an_alias_the_database_holds_asks_no_repository(tmp_path):
 def test_every_thread_comes_first_in_the_second_pass(tmp_path):
     """Five CVE-first threads that need two repository requests each. Three get no answer,
     every run, and are read again every run. With a start that moved five places an hour
-    the pass would begin with the same thread for good and never reach the last two."""
+    the pass would begin with the same thread for good and never reach the last two. The
+    order is drawn anew for each run, so within a day of hourly runs each has come first."""
     cves = [f"CVE-2026-{9000 + i}" for i in range(5)]
     ids = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "23456"]
     advs = [adv(id=c, aliases=[g], level="notice", products=("Docker",), title=c) for c, g in zip(cves, ids)]
@@ -723,7 +724,7 @@ def test_every_thread_comes_first_in_the_second_pass(tmp_path):
     for a in order[3:]:
         n.set(rurl("moby/moby", a.aliases[0]),
               repo_adv(a.aliases[0], repo="moby/moby", pkgs=(("go", "github.com/moby/moby"),), cve=a.id))
-    for hour in range(3):
+    for hour in range(24):
         before = len(repo_calls(n))
         go(tmp_path, advs, n, now=NOW + 3600 * hour)
         assert len(repo_calls(n)) - before <= verify.MAX_REPO_FETCHES
@@ -832,3 +833,19 @@ def test_a_thread_comes_first_whichever_threads_wait_beside_it(tmp_path):
     for hour in range(24):
         go(tmp_path, [always, sometimes] if hour % 2 else [always, filler], n, now=NOW + 3600 * hour)
     assert one(tmp_path, sometimes, "Docker") == ("confirmed", "match")
+
+
+def test_a_ghsa_first_thread_reads_an_answer_the_run_has_after_its_seconds_are_over(tmp_path):
+    """The same for a GHSA first id (19tb): a CVE-first thread's request got the entry;
+    the thread that leads with that id reads it though no request may be made now."""
+    a, b = adv(), cve_thread(level="notice")
+    found = set()
+    for part in (4, 5, 6, 7, 8, 9, 10, 12):
+        d = tmp_path / str(part)
+        d.mkdir()
+        n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(cve=CVE)))
+        go(d, [a, b], n, clock=Clock(verify.RUN_SECONDS / part))
+        if len(repo_calls(n)) == 1:
+            found.add(part)
+            assert one(d, a) == ("confirmed", "match") and one(d, b) == ("contradicted", "below-source")
+    assert found

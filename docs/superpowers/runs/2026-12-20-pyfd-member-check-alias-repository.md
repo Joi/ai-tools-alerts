@@ -35,3 +35,6 @@ plan passes: 1 (fresheyes, gpt-6.2-sol high, verdict FAILED)
   - SUBSTANTIVE, commit message of aaf8618: the fix commit and the pull request state the scheduling change and the retry.
   - COSMETIC: changelog wording of the old rotation corrected; the other two left.
 - Delta: one pass, `--since 86f97b03b42b44ad78b4c4acb29b1647c40fac6b` with the rebuttals above, because a BLOCKER fix changed behaviour.
+- Delta at 61e0114937524a682abf96f96ab1e1491c7786e1 (fresheyes gpt-6.2-sol high, FRESHEYES_DONE REASON=-): `Pass 2 [code:pyfd-member]: 0B/2S/0C/0R · fixed 4/6 prior · velocity ↓ (9→2, escalation no)`. No standing rebuttal overturned. Both findings fixed in the commit after 61e0114, with no further pass:
+  - the hourly hash order could be ground by a signer: the order is drawn from the run's time to the second, which a signer does not know. Equal chance each run, no promised run; said so in the code.
+  - a GHSA-first thread dropped an answer the run already had once the seconds were over: `vendor(t, None, not late)`; test_a_ghsa_first_thread_reads_an_answer_the_run_has_after_its_seconds_are_over.

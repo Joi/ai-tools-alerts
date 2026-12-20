@@ -1570,8 +1570,11 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
     # 92pz: a CVE-first thread is asked for the GHSA aliases the database lacks (``repo_asks``),
     # which can take up to MAX_REPO_FETCHES requests, so every thread must come first in some
     # hour, whichever threads wait beside it (the first pass's count decides that, and it
-    # changes from run to run). The order is by a hash of the hour and the thread's key:
-    # each hour every thread has an equal chance of each place, and nothing is stored.
+    # changes from run to run). The order is by a hash of this run's time, to the second,
+    # and the thread's key: each run every thread has an equal chance of each place, nothing
+    # is stored, and a signer, who does not know the second a member's check runs in, can
+    # choose no state that keeps ahead of another. No run is promised to a thread; the
+    # chance that one has not come first falls by a fixed share with every run.
     # Not a state asked about as a lowering, which no repository entry confirms, and not
     # the thread the first pass was cut short on.
     # Support only: beside a CVE first id an entry can make a product's result ``match`` or
@@ -1580,12 +1583,12 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
     # states less confirms no withdrawal and denies no support. Nor does it add to the version
     # ranges kept for the thread (swfe): those stay the first pass's.
     asking = [t for t in took if job.asks(t) and (ruleset.source_of(t.first) == "ghsa" or not (t.asked or t is cut))]
-    asking.sort(key=lambda t: hashlib.sha256(f"{now // 3600}:{t.key}".encode()).digest())
+    asking.sort(key=lambda t: hashlib.sha256(f"{now}:{t.key}".encode()).digest())
     late = False
     for t in asking:
         late = late or clock() - start >= RUN_SECONDS  # the run's seconds are over: no request from here on
         if ruleset.source_of(t.first) == "ghsa":
-            rec = None if late else job.vendor(t)
+            rec = job.vendor(t, None, not late)  # late: an answer another thread already got is still read
             if rec is None:
                 continue
             products = job.thread(t, known, first=rec)
