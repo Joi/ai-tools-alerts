@@ -1169,6 +1169,23 @@ def test_a_patched_version_in_a_tied_entry_ends_what_stop_using_completed_and_is
         assert info["known"] and bool(info["readings"]) is confirms
 
 
+@pytest.mark.parametrize("other, counts", [(404, False), (500, False), ("names", True), ("silent", True)])
+def test_the_entry_counts_only_while_every_other_alias_has_a_record(other, counts):
+    """Two aliases; the vendor's entry for the first names the CVE. A member's check that
+    once tied the second holds its read incomplete while that alias has no record (nx25),
+    so the poster raises nothing on the entry then. A record of the second, whether or
+    not it names the CVE, is a read."""
+    e = thread((CVE, G, G2))
+    db = {"names": ghsa_json(G2, cve=CVE, cwes=()), "silent": ghsa_json(G2, cwes=())}.get(other, other)
+    api = Api(**{G: 404, G2: db})
+    api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    api.put_repo(R, G2, 404)
+    reader = sources.Reader(api)
+    asks = verify.repo_asks(CVE, [G, G2], (R,))
+    got, marks, _ = marked(e, lambda i: reader.read(i, "rest", (R,) if i in asks else ()))
+    assert (got[0], marks) == (("high", {"vendor"}) if counts else (ruleset.NONE, set()))
+
+
 def member_cve(env, entry):
     """The member's own check of a published CVE-first thread: the same API, and a catalog
     that does not list the CVE."""

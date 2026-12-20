@@ -258,17 +258,27 @@ def tied(first, i, read, aliases=()) -> bool:
     it is one of the ids that check reads (``chosen``) and the source ties it: for a
     CVE first id, ``i``'s own response names that CVE and may lower, or (92pz) is the
     vendor's own repository entry, which ``read`` gives only for an id of
-    ``verify.repo_asks`` and from a repository of the thread's product; for a GHSA or
+    ``verify.repo_asks`` and from a repository of the thread's product, and which counts
+    only while every other alias read has a record; for a GHSA or
     MAL first id, being named by the first id's response is the tie. The bot's word
     that two ids are one advisory counts for nothing."""
     if not isinstance(first, str) or not isinstance(i, str):
         return False
     if i == first:
         return advisory_id(first) is not None
-    if i not in chosen(first, aliases, read)[0]:
+    ids = chosen(first, aliases, read)[0]
+    if i not in ids:
         return False
     if ruleset.source_of(first) == "kev":
         r = read(i)
-        return r is not None and (first in r.names if r.vendor is None else first in r.vendor) \
-            and (r.lowers or r.vendor is not None)
+        if r is None or r.vendor is None:
+            return r is not None and first in r.names and r.lowers
+
+        def stands(a) -> bool:
+            o = read(a)
+            return o is not None and (o.vendor is None or first in o.vendor)
+        # 92pz: the vendor's entry counts only while every other alias read has a record in
+        # this run. A member's check that once tied such an alias holds its read incomplete
+        # without one (nx25) and would report this thread unread, not confirmed.
+        return first in r.vendor and all(stands(a) for a in ids if a != i)
     return True

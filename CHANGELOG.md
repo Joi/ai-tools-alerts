@@ -24,6 +24,7 @@ What was wrong. Since ai-tools-alerts#m50q the poster reads a vendor's repositor
 What changed.
 
 - For a CVE first id the poster asks the product's repositories for each GHSA alias the database answers 404 for, under the rule a member's check uses (`verify.repo_asks`), and counts the entry only when it names the CVE.
+- The entry counts only while every other alias the poster reads for the alert has a record in the same run. A member's check that once tied such an alias reports the alert unread without one, so the poster raises nothing then.
 - Support only. The reading counts for the level and its claim. The poster starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
 - The pass that rates a listed notice again (ai-tools-alerts#ark8) takes a notice that leads with a CVE and has one such alias, from the vendor's entry that names the CVE.
 - Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, is no reading, and the candidate is asked again for the database's answer for seven days, as before.
