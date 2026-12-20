@@ -188,7 +188,7 @@ def test_a_refusal_outlives_a_change_of_the_thread_and_the_supporting_alias_is_s
     cli.main(["pull"])
     assert refusal(CVE, "high") in out_of(capsys, ["verify"])[1]
     serve(m, reader_clock, C0 + WAIT + 100)
-    assert levels(capsys) == {CVE: "critical"} and State.load().refused == {root["id"]}
+    assert levels(capsys) == {CVE: "critical"} and set(State.load().refusals) == {root["id"]}
     m.reply(m.bot_sec, root, m.patch_text(aliases=[G2, G3, G4]), created_at=AT - 50)
     serve(m, reader_clock, C0 + WAIT + 200)
     assert levels(capsys) == {CVE: "critical"}  # before any source is asked about the new state
@@ -213,7 +213,7 @@ def test_a_refusal_is_the_thread_s_a_raise_and_a_new_lowering_reply_do_not_shed_
     again = lower(m, root, "notice", at=AT + 30)  # and made again by another reply
     serve(m, reader_clock, C0 + 100)
     use(monkeypatch, Net().set(verify.KEV_URL, OSError("down")))  # and from now the source cannot be read
-    assert levels(capsys) == {CVE: "critical"} and State.load().refused == {root["id"]}
+    assert levels(capsys) == {CVE: "critical"} and set(State.load().refusals) == {root["id"]}
     for at in (C0 + WAIT + 200, C0 + 5 * WAIT):
         serve(m, reader_clock, at)
         cli.main(["verify"])
@@ -230,17 +230,17 @@ def test_a_refusal_ends_on_whole_reads_that_give_no_more_and_the_wait_starts_the
     assert refusal(G1, "notice", "high") in out_of(capsys, ["verify"])[1]
     serve(m, reader_clock, C0 + 2 * WAIT)
     root = m.events["feed.json"][0]
-    assert levels(capsys) == {G1: "high"} and State.load().refused == {root["id"]}
+    assert levels(capsys) == {G1: "high"} and set(State.load().refusals) == {root["id"]}
     real = verify.time.time()
     clock_at(monkeypatch, real + verify.RETRY_S + 60)
     use(monkeypatch, Net().set(gurl(G1), OSError("down")))
     cli.main(["verify"])
-    assert State.load().refused == {root["id"]}  # a failed read ends nothing
+    assert set(State.load().refusals) == {root["id"]}  # a failed read ends nothing
     clock_at(monkeypatch, real + 2 * verify.RETRY_S + 120)
     use(monkeypatch, Net().set(gurl(G1), ghsa(high=False)))  # now it gives notice
     cli.main(["verify"])
     st = State.load()
-    assert st.refused == set() and st.lowerings == {low["id"]: C0 + 2 * WAIT}
+    assert st.refusals == {} and st.lowerings == {low["id"]: C0 + 2 * WAIT}
     serve(m, reader_clock, C0 + 3 * WAIT - 1)
     assert levels(capsys) == {G1: "high"}
     serve(m, reader_clock, C0 + 3 * WAIT)
@@ -512,10 +512,10 @@ def test_a_command_that_started_earlier_does_not_write_over_a_newer_refusal(feed
     now, listed = pull.head_clock(early)
     use(monkeypatch, Net().set(verify.KEV_URL, KEV_CC))
     cli.main(["verify"])  # meanwhile another command reads support for critical and saves the refusal
-    assert State.load().refused == {root["id"]}
+    assert set(State.load().refusals) == {root["id"]}
     since = cli._note_offers(a, early, now, listed, None)  # the early command, with its view of no result at all
     st = State.load()
-    assert st.refused == {root["id"]} and st.lowerings == {low["id"]: C0 + 100} and since == {}
+    assert set(st.refusals) == {root["id"]} and st.lowerings == {low["id"]: C0 + 100} and since == {}
 
 
 @pytest.mark.parametrize("channels", ["working", "none"])
@@ -843,7 +843,7 @@ def test_a_lowering_is_still_refused_after_an_entry_of_the_same_name_under_anoth
     cli.main(["pull"])
     assert refusal(CVE, "high") in out_of(capsys, ["verify"])[1]
     serve(m, reader_clock, C0 + WAIT + 100)
-    assert levels(capsys) == {CVE: "critical"} and State.load().refused == {root["id"]}
+    assert levels(capsys) == {CVE: "critical"} and set(State.load().refusals) == {root["id"]}
 
 
 @pytest.mark.parametrize("first", ["my-git", "mcp-server-git"])

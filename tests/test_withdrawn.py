@@ -4,6 +4,7 @@ hides its thread while the member's own source check confirms it, is a lowering 
 otherwise, and never hides anything unchecked."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -425,7 +426,7 @@ def test_a_confirmed_withdrawal_is_shown_nowhere_and_comes_back_when_published_a
     assert levels(capsys) == {G1: "critical"}
     (d,) = json.loads(out_of(capsys, ["check", "--json"])[1])
     assert (d["level"], d["lowering_refused"], d["lowering_waits"]) == ("critical", GONE, None)
-    assert State.load().refused == {root["id"]}
+    assert set(State.load().refusals) == {root["id"]}
     # and the poster's reply that names the level ends the withdrawal in the same thread
     lower(m, root, "critical", AT + 2 * DAY)
     serve(m, reader_clock, C0 + 2 * DAY + 2)
@@ -463,7 +464,7 @@ def refused_thread(feed, monkeypatch, capsys, reader_clock):
     use(monkeypatch, Net().set(gurl(G1), ghsa(type="malware")))
     cli.main(["pull"])
     _, out, _ = out_of(capsys, ["verify"])
-    assert out.count(refusal(G1)) == 1 and State.load().refused == {root["id"]}
+    assert out.count(refusal(G1)) == 1 and set(State.load().refusals) == {root["id"]}
     return m, root
 
 
@@ -475,7 +476,7 @@ def test_a_contradicted_withdrawal_is_remembered_through_failed_reads(feed, monk
     cli.main(["pull"])
     cli.main(["verify"])
     assert gurl(G1) in down.urls  # the read was tried, and failed
-    assert levels(capsys) == {G1: "critical"} and State.load().refused == {root["id"]}
+    assert levels(capsys) == {G1: "critical"} and set(State.load().refusals) == {root["id"]}
     (d,) = json.loads(out_of(capsys, ["check", "--json"])[1])
     assert (d["lowering_refused"], d["lowering_waits"]) == (GONE, None)  # no wait runs behind a refusal
     serve(m, reader_clock, C0 + 12 * DAY)  # inside the 14 days the root's claim keeps critical standing
@@ -494,7 +495,7 @@ def test_a_refusal_ends_on_whole_reads_of_no_more_than_notice_and_the_wait_start
     serve(m, reader_clock, C0 + DAY)
     cli.main(["pull"])
     cli.main(["verify"])
-    assert gurl(G1) in n.urls and State.load().refused == set()
+    assert gurl(G1) in n.urls and State.load().refusals == {}
     assert levels(capsys) == {G1: "critical"}  # not hidden, and not lowered unchecked yet
     (d,) = json.loads(out_of(capsys, ["check", "--json"])[1])
     assert (d["lowering_refused"], d["lowering_waits"]) == (None, "notice")
@@ -502,3 +503,67 @@ def test_a_refusal_ends_on_whole_reads_of_no_more_than_notice_and_the_wait_start
     assert levels(capsys) == {G1: "critical"}
     serve(m, reader_clock, C0 + DAY + WAIT)
     assert levels(capsys) == {G1: "notice"}  # the 72 hours ran from the checkpoint the refusal ended under
+
+
+# ---------------------------------------------------------------- what the check read against a lowering (ha3b)
+
+def test_when_the_sources_allowed_a_lowering(tmp_path):
+    a = adv(level="critical")
+    assert verify.allowed_at(a, "high", None, NOW) is None  # verify = "off"
+    assert verify.allowed_at(a, "high", verify.load(tmp_path), NOW) is None  # nothing read
+    assert lowering(tmp_path, a, "high", Net().set(gurl(G1), ghsa())) is True  # the source gives high, read at NOW
+    assert verify.allowed_at(a, "high", verify.load(tmp_path), NOW) == NOW
+    assert verify.allowed_at(a, "high", verify.load(tmp_path), NOW + verify.FRESH_S + 1) is None  # no longer fresh
+    assert verify.allowed_at(a, "high", verify.load(tmp_path), NOW - 1) is None  # dated after the clock
+    assert lowering(tmp_path, a, "notice", Net().set(gurl(G1), ghsa())) is False
+    assert verify.allowed_at(a, "notice", verify.load(tmp_path), NOW) is None  # the source supports more
+
+
+def test_when_the_sources_allowed_a_withdrawal(tmp_path):
+    a = adv(level="critical")
+    assert lowering(tmp_path, a, GONE, Net().set(gurl(G1), WITHDRAWN), SAID) is True
+    assert verify.allowed_at(a, GONE, verify.load(tmp_path), NOW, stated=SAID) == NOW
+    later = NOW + verify.RETRY_S + 10  # read again a day later: the source gives high
+    assert lowering(tmp_path, a, GONE, Net().set(gurl(G1), ghsa()), SAID, now=later) is False
+    assert verify.allowed_at(a, GONE, verify.load(tmp_path), later, stated=SAID) is None
+
+
+def test_the_support_read_against_a_lowering(tmp_path):
+    a = adv(level="critical")
+    assert verify.support(a, "notice", None) is None  # verify = "off"
+    assert verify.support(a, "notice", verify.load(tmp_path)) is None  # nothing read
+    assert lowering(tmp_path, a, "notice", Net().set(gurl(G1), ghsa())) is False  # the source gives high
+    assert verify.support(a, "notice", verify.load(tmp_path)) == ("high", NOW)
+    assert lowering(tmp_path, a, "high", Net().set(gurl(G1), ghsa()), now=NOW + 5) is True
+    assert verify.support(a, "high", verify.load(tmp_path), floor="high") is None  # support equal to the offer is none against it
+
+
+def test_support_read_for_the_alert_as_shown_counts_and_the_higher_of_the_two_is_taken(tmp_path):
+    a = adv(level="critical")
+    ask, shown = verify.at_level(a, "notice", False), replace(a, level="notice")
+    go(tmp_path, [a, ask], Net().set(gurl(G1), ghsa()), wanted=[ask], recheck=[ask], now=NOW)  # the question: high
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[shown]) == ("high", NOW)
+    malware = Net().set(gurl(G1), ghsa(type="malware"))
+    go(tmp_path, [ask, shown], malware, wanted=[shown], now=NOW + 7)  # the alert as shown: critical
+    assert verify.support(a, "notice", verify.load(tmp_path)) == ("high", NOW)  # not asked for: the question alone
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[shown]) == ("critical", NOW + 7)
+    go(tmp_path, [shown], malware, wanted=[shown], now=NOW + 9)  # the question's result is gone: the shown state's stands
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[shown])[0] == "critical"
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[replace(shown, products=[])]) is None  # another state's
+
+
+def test_the_time_of_support_is_the_newest_read_that_showed_any(tmp_path):
+    a = adv(level="critical")
+    ask, shown = verify.at_level(a, "notice", False), replace(a, level="notice")
+    go(tmp_path, [ask, shown], Net().set(gurl(G1), ghsa(type="malware")), wanted=[shown], now=NOW)  # critical, first
+    go(tmp_path, [ask, shown], Net().set(gurl(G1), ghsa()), wanted=[ask], recheck=[ask], now=NOW + 7)  # then high
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[shown]) == ("critical", NOW + 7)
+
+
+def test_the_support_read_against_a_withdrawal(tmp_path):
+    a = adv(level="critical")
+    assert lowering(tmp_path, a, GONE, Net().set(gurl(G1), ghsa()), SAID) is False
+    assert verify.support(a, GONE, verify.load(tmp_path), stated=SAID) == ("high", NOW)
+    b = adv(level="notice")  # a thread at notice: the withdrawal lowers nothing, and support above notice still counts
+    assert lowering(tmp_path, b, GONE, Net().set(gurl(G1), ghsa()), (("notice", None),)) is False
+    assert verify.support(b, GONE, verify.load(tmp_path), stated=(("notice", None),)) == ("high", NOW)

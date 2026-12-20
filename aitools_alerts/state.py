@@ -87,7 +87,8 @@ EVENT_KEYS = ("id", "pubkey", "created_at", "kind", "tags", "content", "sig")
 # (pull.MAX_STORED_EVENTS; tests/test_unchecked_lowering.py checks the two are equal):
 # no record the CLI writes is one this loader refuses.
 MAX_UNVERIFIED_ENTRIES = 20000
-_UNVERIFIED_KEYS = {"lowerings", "refused", "interrupts", "held", "reset_at"}  # and, since 0z4e, "supported"; since cftg, "probation"
+_UNVERIFIED_KEYS = {"lowerings", "refused", "interrupts", "held", "reset_at"}  # and, since 0z4e, "supported"; since cftg, "probation"; since ha3b, "refusals"
+_REFUSAL_LEVELS = ("notice", "high", "critical")  # what a source can support (spec/ruleset.json's levels)
 MAX_PRODUCT_NAME = 400  # a result's key: ecosystem and name (verify.pkey)
 MAX_STRIKES = 2  # kept per poster key: all the strike rule reads (cftg)
 MAX_STRIKE_ROOTS = 64  # the roots (copies of one alert) kept with a strike
@@ -113,6 +114,12 @@ def _probation_ok(v, when, ident) -> bool:
                     for k, ss in v["strikes"].items())
             and isinstance(v["since"], dict) and len(v["since"]) <= MAX_UNVERIFIED_ENTRIES
             and all(ident(k) and when(t) for k, t in v["since"].items()))
+
+
+def _refusals_ok(v, when, ident) -> bool:
+    return (isinstance(v, dict) and len(v) <= MAX_UNVERIFIED_ENTRIES
+            and all(ident(r) and isinstance(e, list) and len(e) == 2 and isinstance(e[0], str)
+                    and e[0] in _REFUSAL_LEVELS and when(e[1]) for r, e in v.items()))
 
 
 def _support_ok(v, when, ident) -> bool:
@@ -153,6 +160,12 @@ def _load_unverified(where: Path) -> dict | None:
     key: the local time its probation began}}: the alerts of a key that this machine's
     source check found unsupported, MAX_STRIKES at most per key, and the keys on probation
     (``cli._probation_step``). A record written before cftg has no such key: none.
+    ``refusals`` (ha3b): {root event id: [level, local time]}: the highest level this
+    machine's source check has read a source support for a relay-bot thread while a
+    lowering of it was published, and the time of the cached result that showed it
+    (``cli._note_offers``). No lowering of the thread below that level waits or is
+    confirmed by a result read no later than that time. A record written before ha3b has
+    no such key: none, and a root id it holds in ``refused`` is moved here at the first run.
 
     Damage is not a StateError: nobody is there to mend the file, and the commands must
     go on. The caller rebuilds it on the safe side (``State.unverified_damaged``)."""
@@ -167,7 +180,10 @@ def _load_unverified(where: Path) -> dict | None:
             rec = {**rec, "supported": no_support()}
         if isinstance(rec, dict) and set(rec) == _UNVERIFIED_KEYS | {"supported"}:
             rec = {**rec, "probation": no_probation()}
-        ok = (isinstance(rec, dict) and set(rec) == _UNVERIFIED_KEYS | {"supported", "probation"}
+        if isinstance(rec, dict) and set(rec) == _UNVERIFIED_KEYS | {"supported", "probation"}:
+            rec = {**rec, "refusals": {}}
+        ok = (isinstance(rec, dict) and set(rec) == _UNVERIFIED_KEYS | {"supported", "probation", "refusals"}
+              and _refusals_ok(rec["refusals"], when, ident)
               and _support_ok(rec["supported"], when, ident) and _probation_ok(rec["probation"], when, ident)
               and isinstance(rec["lowerings"], dict) and isinstance(rec["refused"], list)
               and isinstance(rec["interrupts"], dict) and (rec["reset_at"] is None or when(rec["reset_at"]))
@@ -228,6 +244,7 @@ class State:
     reset_at: int | None = None
     supported: dict = field(default_factory=no_support)
     probation: dict = field(default_factory=no_probation)
+    refusals: dict = field(default_factory=dict)  # ha3b: root id -> [level, local time] (see _load_unverified)
     unverified_damaged: bool = False
 
     @classmethod
@@ -270,7 +287,7 @@ class State:
                    **({} if u is None else {"lowerings": u["lowerings"], "refused": set(u["refused"]),
                                             "interrupts": u["interrupts"], "held": u["held"],
                                             "reset_at": u["reset_at"], "supported": u["supported"],
-                                            "probation": u["probation"]}))
+                                            "probation": u["probation"], "refusals": u["refusals"]}))
 
     @property
     def manifest(self) -> Manifest | None:
@@ -309,7 +326,7 @@ class State:
             self.seen, self.last_pull, self.trust = fresh.seen, fresh.last_pull, fresh.trust
             self.lowerings, self.refused, self.interrupts = fresh.lowerings, fresh.refused, fresh.interrupts
             self.reset_at, self.unverified_damaged, self.held = fresh.reset_at, fresh.unverified_damaged, fresh.held
-            self.supported, self.probation = fresh.supported, fresh.probation
+            self.supported, self.probation, self.refusals = fresh.supported, fresh.probation, fresh.refusals
             yield self
         finally:
             os.close(fd)
@@ -372,7 +389,7 @@ class State:
         write_json(self.dir / "unverified.json", {"lowerings": self.lowerings, "refused": sorted(self.refused),
                                                    "interrupts": self.interrupts, "held": self.held,
                                                    "reset_at": self.reset_at, "supported": self.supported,
-                                                   "probation": self.probation})
+                                                   "probation": self.probation, "refusals": self.refusals})
         self.unverified_damaged = False
 
     def save_seen(self) -> None:
