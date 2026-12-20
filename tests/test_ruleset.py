@@ -64,7 +64,7 @@ V40 = "CVSS:4.0/AV:A/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
 # ------------------------------------------------------------------ the file
 
 def test_the_shipped_ruleset_loads():
-    assert RS.version == ruleset.VERSION == 4
+    assert RS.version == ruleset.VERSION == 5
     assert RS.ttl_days == {"critical": 14, "high": 30, "notice": 90}  # 9kgk: a critical stands 14 days unless renewed
     assert RS.reading_cap == "high"
     assert RS.action_cap == "high"  # 9kgk: a critical needs a complete action
@@ -76,7 +76,8 @@ def test_the_shipped_ruleset_loads():
     changed(["version"], 1),
     changed(["version"], 2),
     changed(["version"], 3),  # 36r3: the rules of 3 over another scope file
-    changed(["version"], 5),
+    changed(["version"], 4),  # m50q: the channel rows without the four weaknesses of 5
+    changed(["version"], 6),
     changed(["action_cap"], "critical"),
     changed(["action_cap"], None),
     changed(["rules", 1, "stop_using"], False),
@@ -231,7 +232,7 @@ def test_one_vector_is_spelled_out_here_so_the_file_cannot_certify_itself():
     v = next(v for v in VECTORS["claims"] if v["name"] == "poster-kev")
     assert v["canonical"] == ('{"checked_at":1795000000,"confirmed_at":1795000000,'
                               '"fields":{"cve_id":"CVE-2026-0001","name":"Anthropic Claude Code"},'
-                              '"id":"CVE-2026-0001","level":"critical","ruleset":4,"source":"kev"}')
+                              '"id":"CVE-2026-0001","level":"critical","ruleset":5,"source":"kev"}')
     assert VECTORS["ruleset"] == RS.version
 
 
@@ -465,30 +466,31 @@ def test_check_claim_computes_with_the_readers_own_ruleset():
     assert ruleset.check_claim(claim(level="notice"), CC) == "mismatch"  # a forged lowering
     assert ruleset.check_claim(good, "Codex") == "mismatch"  # another product's alert
     assert ruleset.check_claim(claim(kev("Cisco IOS XE"), level="critical"), CC) == "mismatch"
-    assert ruleset.check_claim(claim(ruleset=5), CC) == "unknown"
-    assert ruleset.check_claim(claim(ruleset=5, level="critical"), CC) == "unknown"
+    assert ruleset.check_claim(claim(ruleset=6), CC) == "unknown"
+    assert ruleset.check_claim(claim(ruleset=6, level="critical"), CC) == "unknown"
     assert ruleset.check_claim(claim(ruleset=1), CC) == "ok"  # a version-1 claim is judged by this reader's rules
     assert ruleset.check_claim(claim(ruleset=2), CC) == "ok"
     assert ruleset.check_claim(claim(ruleset=3), CC) == "ok"
+    assert ruleset.check_claim(claim(ruleset=4), CC) == "ok"
 
 
-def pin(version=4, min_version=1, sha256=None):
+def pin(version=5, min_version=1, sha256=None):
     return ruleset.parse_pin({"version": version, "min_version": min_version, "sha256": sha256 or RS.digest})
 
 
 def test_the_pin():
     good = claim()
     assert ruleset.check_claim(good, CC, pin()) == "ok"
-    assert ruleset.check_claim(good, CC, pin(version=6, min_version=5)) == "outdated"
+    assert ruleset.check_claim(good, CC, pin(version=7, min_version=6)) == "outdated"
     assert ruleset.check_claim(good, CC, pin(sha256="0" * 64)) == "outdated"
-    assert ruleset.check_claim(good, CC, pin(version=5, sha256="0" * 64)) == "ok"  # a newer pin, still allowed
-    assert ruleset.check_claim(claim(ruleset=5), CC, pin(version=5, sha256="0" * 64)) == "unknown"
-    # 36r3: the committed pin is version 3; this reader, on 4, is ahead of it whatever its digest
+    assert ruleset.check_claim(good, CC, pin(version=6, sha256="0" * 64)) == "ok"  # a newer pin, still allowed
+    assert ruleset.check_claim(claim(ruleset=6), CC, pin(version=6, sha256="0" * 64)) == "unknown"
+    # 36r3, m50q: the committed pin is version 3; this reader, on 5, is ahead of it whatever its digest
     assert ruleset.check_claim(good, CC, pin(version=3, min_version=3, sha256="0" * 64)) == "ok"
     # outdated(): the one definition, which check_claim and the CLI's line share (ed7n)
-    assert ruleset.outdated(pin(version=6, min_version=5)) and ruleset.outdated(pin(sha256="0" * 64), RS)
-    assert not ruleset.outdated(pin()) and not ruleset.outdated(pin(min_version=4))
-    assert not ruleset.outdated(pin(version=5, sha256="0" * 64))  # the root pins a later one; 4 is still allowed
+    assert ruleset.outdated(pin(version=7, min_version=6)) and ruleset.outdated(pin(sha256="0" * 64), RS)
+    assert not ruleset.outdated(pin()) and not ruleset.outdated(pin(min_version=5))
+    assert not ruleset.outdated(pin(version=6, sha256="0" * 64))  # the root pins a later one; 5 is still allowed
     assert not ruleset.outdated(pin(version=2, min_version=2, sha256="0" * 64))  # this reader is ahead of the pin
     for bad in ({"version": 1, "min_version": 2, "sha256": "0" * 64}, {"version": 1, "min_version": 0, "sha256": "0" * 64},
                 {"version": 1, "min_version": 1, "sha256": "ABC"}, {"version": True, "min_version": 1, "sha256": "0" * 64},
@@ -498,24 +500,24 @@ def test_the_pin():
 
 
 def test_a_claim_citing_an_older_ruleset_under_which_the_level_was_lower_is_refused(monkeypatch):
-    """Version 4 rates a MAL- entry high. A later ruleset that rates it critical: the
-    thief's claim "ruleset 4, high" is a mismatch for a reader on 5 (it computes with
-    its own rules), and refused outright once the root sets min_version to 5."""
+    """Version 5 rates a MAL- entry high. A later ruleset that rates it critical: the
+    thief's claim "ruleset 5, high" is a mismatch for a reader on 6 (it computes with
+    its own rules), and refused outright once the root sets min_version to 6."""
     old = claim()
-    assert (old["ruleset"], old["level"]) == (4, "high")
-    data = changed(["version"], 5)
+    assert (old["ruleset"], old["level"]) == (5, "high")
+    data = changed(["version"], 6)
     data["sources"][5]["alone"] = "critical"
     data["rules"][7]["level"] = "critical"
-    monkeypatch.setattr(ruleset, "VERSION", 5)
+    monkeypatch.setattr(ruleset, "VERSION", 6)
     rs2 = build(data)
     assert rs2.digest != RS.digest
     assert rs2.level([osv()], CC) == "critical"
     assert ruleset.check_claim(old, CC, rs=rs2) == "mismatch"
-    two = ruleset.parse_pin({"version": 5, "min_version": 5, "sha256": rs2.digest})
+    two = ruleset.parse_pin({"version": 6, "min_version": 6, "sha256": rs2.digest})
     assert ruleset.check_claim(old, CC, two, rs=rs2) == "refused"
-    assert ruleset.check_claim(dict(old, ruleset=5, level="critical"), CC, two, rs=rs2) == "ok"
+    assert ruleset.check_claim(dict(old, ruleset=6, level="critical"), CC, two, rs=rs2) == "ok"
     monkeypatch.undo()
-    assert ruleset.check_claim(old, CC, two) == "outdated"  # a reader still on 4 judges nothing
+    assert ruleset.check_claim(old, CC, two) == "outdated"  # a reader still on 5 judges nothing
 
 
 def test_the_digest_covers_the_tables_and_the_scope_file():
@@ -566,3 +568,26 @@ def test_a_name_stands_for_itself_or_for_the_entries_that_list_it():
         for reading in (mcp, kev(), ghsa()):
             want = RS.highest(NONE, *(RS.level([reading], n) for n in RS.stands_for(name)))
             assert RS.level([reading], name) == want, name
+
+
+def test_version_5_adds_four_weaknesses_to_the_channel_rows():
+    """ai-tools-alerts#m50q. Each of the four is a way code of an attacker's choice runs
+    with the user's privileges, and the member's action is the upgrade the row requires:
+    argument injection (88), a signature not verified (347), an untrusted search path
+    (426), a download without an integrity check (494). In both rows, the vendor's own
+    advisory and a reviewed one; never without a patched version; never for a catalog
+    or out product, whose channel_if rows are unchanged."""
+    for cwe in ("CWE-88", "CWE-347", "CWE-426", "CWE-494"):
+        assert RS.level([ghsa(repository=VENDOR, cwes=[cwe])], CC) == "high", cwe
+        assert RS.level([ghsa(type="reviewed", cwes=[cwe])], CC) == "high", cwe
+        assert RS.level([ghsa(repository=VENDOR, cwes=[cwe], packages=[pkg(first_patched=None)])], CC) == "notice", cwe
+        assert RS.level([ghsa(type="unreviewed", cwes=[cwe])], CC) == "notice", cwe  # anyone's word sets no level
+        inspector = ghsa(type="reviewed", cwes=[cwe], cvss_vector=V31,
+                         packages=[pkg("@modelcontextprotocol/inspector")])
+        assert RS.level([inspector], "@modelcontextprotocol/inspector") == "notice", cwe
+    for cwe in ("CWE-352", "CWE-829", "CWE-15", "CWE-200", "CWE-306", "CWE-346"):  # weighed and declined
+        assert RS.level([ghsa(repository=VENDOR, cwes=[cwe], severity="high")], CC) == "notice", cwe
+        assert RS.level([ghsa(type="reviewed", cwes=[cwe], severity="critical")], CC) == "notice", cwe
+    rows = [r for r in RAW["rules"] if "CWE-347" in r["when"].get("cwe_any", ())]
+    assert [(r["class"], r["level"], r["when"]["scope"], r["when"]["patched"]) for r in rows] == [
+        ("ghsa-vendor", "high", ["channel"], True), ("ghsa-reviewed", "high", ["channel"], True)]

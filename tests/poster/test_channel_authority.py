@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 import test_main
-from aitools_alerts import ruleset, schema
+from advisories import repo_json
+from aitools_alerts import ruleset, schema, verify
 from aitools_alerts.poster import rules
 from pages import advisory_page
 from test_main import DAY, T0, at, finding
@@ -174,3 +175,57 @@ def test_the_cursor_notice_reaches_the_catalog_channel(env, monkeypatch):
     b = schema.parse_post(relay.calls[0][2])
     assert (b.id, b.level) == (CURSOR_ID, "notice")
     assert [(p.name, p.ecosystem, p.affected, p.fixed) for p in b.products] == [("Cursor", "cursor", "<3.32.25", "3.32.25")]
+
+
+# ---------------------------------------------------------------- ai-tools-alerts#m50q
+
+CURSOR_GHSA = "GHSA-9c7f-cw7v-hw39"
+AV_L = "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"
+
+
+def _cursor_entry(env, patched="3.32.25", cwes=("CWE-347",)):
+    """cursor/cursor's own entry, with the fields GitHub's API gave for it on 2026-12-20."""
+    env.api.put_repo("cursor/cursor", CURSOR_GHSA, repo_json(
+        CURSOR_GHSA, "cursor/cursor", cwes=cwes, packages=[("other", "Cursor", "< 3.32.25", patched)], vector=AV_L))
+
+
+def _member(env, entry):
+    adv = schema.validate(entry["advisory"])
+
+    def fetch(url, etag, limit, timeout):
+        return (404, None, b"") if url == verify.KEV_URL else env.api(url, etag, limit, timeout)
+    cache = verify.run([adv], [adv], env.config.ledger.parent, fetch=fetch, now=T0)
+    return verify.result_for(adv, cache)
+
+
+def test_the_cursor_advisory_posts_at_high_from_cursors_own_entry(env):
+    """Acceptance: GHSA-9c7f-cw7v-hw39's shape. The database has no entry; cursor/cursor's
+    own states CWE-347 and a patched version, which ruleset 5 rates high for a channel
+    product: a root at high, which a member's check confirms from the same entry."""
+    _cursor(env, _iso(T0 - DAY))
+    _cursor_entry(env)
+    _, summary, relay = env.run()
+    assert "roots=1" in summary and "held=0" in summary and [c[0] for c in relay.calls if c[1] is None] == ["feed"]
+    (e,) = env.ledger()[0]
+    assert (e["advisory"]["id"], e["level"], e["scope"]) == (CURSOR_ID, "high", "Cursor") and e["claim"]
+    assert [u for u in env.api.calls if "/repos/" in u] == [
+        "https://api.github.com/repos/cursor/cursor/security-advisories/" + CURSOR_GHSA]
+    (got,) = _member(env, e).values()
+    assert (got["result"], got["why"]) == ("confirmed", "match")
+
+
+@pytest.mark.parametrize("patched, cwes", [(None, ("CWE-347",)), ("3.32.25", ("CWE-352",)), ("3.32.25", ())])
+def test_the_cursor_entry_without_a_fix_or_a_listed_weakness_stays_a_notice(env, patched, cwes):
+    _cursor(env, _iso(T0 - DAY))
+    _cursor_entry(env, patched, cwes)
+    _, summary, relay = env.run()
+    assert "roots=0" in summary and "held=1" in summary and relay.calls == [], summary
+
+
+def test_the_cursor_advisory_eleven_days_old_at_first_sight_stays_a_notice(env):
+    """0dvh is unchanged: the notice of 2026-12-15, whose source was of 12-04, posts no
+    root under ruleset 5 either. It is in the catalog, as it was."""
+    _cursor(env, _iso(T0 - 11 * DAY))
+    _cursor_entry(env)
+    _, summary, relay = env.run()
+    assert "roots=0" in summary and "held=1" in summary and "aged=1" in summary and relay.calls == [], summary
