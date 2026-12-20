@@ -29,7 +29,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from urllib.parse import quote
 
-from . import TRUST_ROOT_PUBKEY, __version__, check, config, curator, inventory, nostr, notify, pull, relay, ruleset, schema, verify, versions
+from . import TRUST_ROOT_PUBKEY, __version__, catalog, check, config, curator, inventory, nostr, notify, pull, relay, ruleset, schema, verify, versions
 from .state import MAX_STRIKE_ROOTS, MAX_STRIKES, State, StateError, no_probation, no_support
 
 TRUST_ROOT_ENV = "AITOOLS_ALERTS_TRUST_ROOT"
@@ -184,18 +184,94 @@ def _pull(a, st: State, url: str, s: config.Settings) -> pull.PullResult:
     return res
 
 
+# ------------------------------------------------- 8nb4: the catalog (aitools_alerts/catalog.py)
+
+CATALOG_HEADING = ("Catalog advisories that match this machine (not alerts: they never interrupt, and they are "
+                   "not checked against their source from this machine):")
+_CATALOG_QUIET = ("ok", "off", "absent", "busy")  # results that are no failure
+# Set to 1 by the session-start hook, which says once that a catalog entry matches: only
+# then does ``run --json`` record what it reported as told. A hook copied before the
+# catalog, a skill and a person at a prompt leave the record alone, so the note is not
+# used up by a caller that never shows it.
+CATALOG_TOLD_ENV = "AITOOLS_ALERTS_CATALOG_TOLD"
+
+
+def _catalog_pull(a, st: State, url: str) -> dict:
+    """Fetch the mirror's catalog into its own store. Called after the alert pull, and in
+    ``run`` after every notification and correction was sent: it never holds the state
+    lock, is bounded by the wall clock, and never fails a command (``catalog.fetch``)."""
+    return catalog.fetch(url, st, pull.default_fetch, a.root, pull.time.time())
+
+
+def _catalog_note(cat: dict) -> str:
+    return f"{cat['entries']} entries" if cat["result"] == "ok" else cat["result"]
+
+
+def _catalog(a, st: State) -> list:
+    """(catalog entry, Match) for this machine: the current catalog entries no alert
+    thread governs (``catalog.current``), matched as alerts are (``check.match``), with
+    the inventory ``_matches`` collected. Never part of ``_matches``' pairs: a catalog
+    match is told, and never interrupts, notifies or auto-applies."""
+    entries = catalog.current(st, a.root)
+    if not entries:
+        return []
+    inv = a.__dict__.get("inv")
+    inv = inv if inv is not None else inventory.collect()
+    by_adv = {id(e.adv): e for e in entries}
+    return [(by_adv[id(m.adv)], m) for m in check.match([e.adv for e in entries], inv)]
+
+
+def _catalog_lines(a, st: State) -> list[str]:
+    """What ``check`` and ``run`` print for the catalog matches: the heading, then per
+    match one line, its source, and its actions planned with an empty member config, so
+    none is ever under auto-apply and no command is shown."""
+    out = []
+    for e, m in _catalog(a, st):
+        ver = m.installed.version or "unknown version"
+        out.append(f"CATALOG {e.adv.level.upper()}: {e.adv.title} [{m.installed.name} {ver}: {m.reason}] "
+                   f"(id {e.adv.id}, catalog {e.event_id[:12]})")
+        out.append(_source_line(e.adv))
+        out += [f"  {check.describe(x)}" for x in check.plan(m, check.Config()).prepare]
+    return [CATALOG_HEADING, *out] if out else []
+
+
+CATALOG_FAILED = "catalog: its matches could not be shown (the alerts are unaffected)"
+
+
+def _catalog_print(a, st: State) -> None:
+    """Print the catalog lines. Whatever fails in matching, rendering or writing them
+    (a damaged data file, a title the output stream cannot encode) costs the alert
+    output and the exit status nothing."""
+    try:
+        for line in _catalog_lines(a, st):
+            print(line)
+    except Exception:  # noqa: BLE001
+        _err(CATALOG_FAILED)
+
+
+def _catalog_json(e, m) -> dict:
+    source, primary = _source(e.adv)
+    return {"event": e.event_id, "id": e.adv.id, "aliases": list(e.adv.aliases), "level": e.adv.level,
+            "title": e.adv.title, "posted_by": e.adv.posted_by, "reason": m.reason, "source": source,
+            "source_primary": primary, "sources": [asdict(x) for x in e.adv.sources],
+            "installed": asdict(m.installed), "product": asdict(m.product) if m.product else None,
+            "actions": [asdict(x) for x in check.plan(m, check.Config()).prepare]}
+
+
 def cmd_pull(a, st: State, s: config.Settings) -> int:
     url = config.check_mirror_url(a.mirror_url) if a.mirror_url else s.mirror_url
     res = _pull(a, st, url, s)
     if res.error:
         _err(res.error)
         return 1
+    cat = _catalog_pull(a, st, url)
     dropped = ", ".join(f"{k} {v}" for k, v in sorted(res.dropped.items())) or "none"
     cp = st.checkpoint_for(a.root)
     if reason := _unverified(a, st):  # the pull went through, but e.g. the mirror's checkpoint is out of date
         _err(UNVERIFIED_LINE.format(reason=reason))
     print(f"pulled manifest v{res.manifest.version}: {len(res.new_events)} new events, "
-          f"{len(st.events)} stored, dropped: {dropped}; checkpoint {cp.seq} lists {len(cp.events)} events")
+          f"{len(st.events)} stored, dropped: {dropped}; checkpoint {cp.seq} lists {len(cp.events)} events"
+          f"; catalog: {_catalog_note(cat)}")
     return 0
 
 
@@ -318,7 +394,7 @@ def _matches(a, st: State) -> tuple[list, list]:
     floors = _floors(a.raw, st.refusals, st.refused)
     active = [replace(t, refused=t.offered, waiting=None) if _unapplied(t, floors) else t for t in active]
     threads = _entries(active, a.__dict__.setdefault("warned", set()))
-    inv = inventory.collect()
+    inv = a.inv = inventory.collect()  # kept for the catalog's matches (``_catalog``)
     ms = check.match([t.adv for t in threads], inv)
     by_adv = {id(t.adv): t for t in threads}
     # c1g2: the states a published lowering or a curator's hold asks the sources about,
@@ -331,6 +407,9 @@ def _matches(a, st: State) -> tuple[list, list]:
     # "not verified" for an hour after the narrowing applied
     a.asked += [(x, id(w) in here) for t, w in wide if t.narrowed is not None
                 for x in (w, replace(t.wide, products=list(t.narrowed)))]
+    # z3bp: the question of each higher level the relay bot named stays asked (the same ids: no
+    # request more). Its result confirms nothing; support it shows refuses that level (``_evidence``)
+    a.asked += [(_asked(a, st, t, level, w), id(w) in here) for t, w in wide for level in _above(t)]
     # ha3b: while a refusal of the lowering is remembered, the lowered states stay asked about
     a.asked += [(x, id(w) in here) for t, w in wide
                 if t.root_id in st.refusals and t.offered not in (None, pull.NONE) for x in _lowered(t, w)]
@@ -735,10 +814,12 @@ def _to(t) -> str:
 
 
 def _unapplied(t, floors: dict) -> bool:
-    """A standing thread (``pull.standing``) shows its widest level because this machine's
-    memory refuses its lowering, and the check's own answer did not mark it refused."""
+    """A standing thread (``pull.standing``) shows its widest level, or a higher level the
+    relay bot named before (z3bp), because this machine's memory refuses its lowering, and
+    the check's own answer did not mark it refused."""
+    above = {level for level, _ in pull.unchecked(t)[1:]} if t.wide is not None else set()
     return (t.refused is None and t.held_until is None and not t.retracted and t.wide is not None
-            and t.adv.level == t.wide.level and _refuses(t, floors))
+            and (t.adv.level == t.wide.level or t.adv.level in above) and _refuses(t, floors))
 
 
 def _bases(t, wide) -> tuple:
@@ -749,22 +830,40 @@ def _bases(t, wide) -> tuple:
 
 def _lowered(t, wide) -> list:
     """The thread's states at the level its offer brings it to, as this reader would judge
-    and show it once lowered (ha3b): each of ``_bases``. While a
+    and show it once lowered (ha3b): each of ``_bases``. And at every higher level the
+    relay bot named that the thread can stand at meanwhile (z3bp, ``pull.unchecked``):
+    support read for the alert as shown at one of them refuses that level too. While a
     refusal is remembered the sources stay asked about them (``_matches``), so what
     refused the lowering is read again and the memory ends on a read, not on a result
     that dropped out of the cache."""
     out: dict = {}
-    for base in _bases(t, wide) if _to(t) in pull._RANK else ():
-        x = replace(base, level=_to(t))
-        out.setdefault(verify.state_key(x), x)
+    for level in dict.fromkeys((_to(t), *(level for level, _ in pull.unchecked(t)))):
+        for base in _bases(t, wide) if level in pull._RANK else ():
+            x = replace(base, level=level)
+            out.setdefault(verify.state_key(x), x)
     return list(out.values())
 
 
-def _evidence(t, wide) -> list:
+def _above(t) -> list:
+    """The other questions a relay-bot thread's kept levels rest on (z3bp), beside its
+    offer's own: each level the relay bot named above its newest word, which the thread
+    can stand at while that word waits or is refused (``pull.unchecked``). And, since a
+    withdrawal and a notice share the notice entry and its replies' waits, the other of
+    the two: notice for a withdrawal, the withdrawal for a notice. What one of them read
+    against the thread must not be lost when the bot says the other."""
+    levels = [level for level, _ in pull.unchecked(t)]
+    out = [level for level in levels if level != t.offered]
+    if "notice" in levels and t.offered != pull.WITHDRAWN:
+        out.append(pull.WITHDRAWN)
+    return out
+
+
+def _evidence(t, wide, asked=()) -> list:
     """The states whose cached results can show support against the thread's lowering,
     beside the lowering's own question: ``_lowered``, and the thread as it is judged and
-    shown now."""
-    out = {verify.state_key(x): x for x in _lowered(t, wide)}
+    shown now. ``asked``: the questions of the levels of ``_above`` (z3bp), which were the
+    lowering's own while the relay bot's word was that level."""
+    out = {verify.state_key(x): x for x in (*_lowered(t, wide), *asked)}
     for base in _bases(t, wide):
         out.setdefault(verify.state_key(base), base)
     return list(out.values())
@@ -794,6 +893,23 @@ def _floors(raw, refusals: dict, legacy=()) -> dict:
     return {key: level for key, level in out.items() if key in offered}
 
 
+def _floor_times(raw, refusals: dict, legacy=()) -> dict:
+    """{``verify.state_key`` of a thread's widest state: the latest time of the memory its
+    channel copies hold} (``State.refusals``). A state whose memory has no time (a root id
+    of a record written before ha3b, ``legacy``) has no entry: nothing read counts as later."""
+    out: dict = {}
+    never = set()
+    for t in raw:
+        if t.wide is None:
+            continue
+        key, e = verify.state_key(pull.widest(t)), refusals.get(t.root_id)
+        if e is not None:
+            out[key] = max(out.get(key, e[1]), e[1])
+        elif t.root_id in legacy:
+            never.add(key)
+    return {key: at for key, at in out.items() if key not in never}
+
+
 def _refuses(t, floors: dict) -> bool:
     """This machine's memory refuses the thread's standing relay-bot lowering (ha3b): the
     support it read (``_floors``, so a channel copy's counts) is above the level the offer
@@ -802,6 +918,25 @@ def _refuses(t, floors: dict) -> bool:
         return False
     level = floors.get(verify.state_key(pull.widest(t)))
     return level is not None and pull._RANK.get(_to(t), 0) < pull._RANK[level]
+
+
+def _held_back(t, floors: dict) -> list:
+    """The replies of the levels the relay bot named for this thread (``pull.unchecked``)
+    that this machine's memory refuses (z3bp): every level below the support it read. No
+    wait of theirs runs, each level by itself: a level at or above the support still stands
+    by its own replies."""
+    if t.wide is None or t.offered_by is None:
+        return []
+    level = floors.get(verify.state_key(pull.widest(t)))
+    return [i for low, replies in pull.unchecked(t)
+            if level is not None and pull._RANK[low] < pull._RANK[level] for i in replies]
+
+
+def _waits(t) -> list:
+    """Every relay-bot reply a wait of this thread's level rests on: its offer's, and those
+    of the levels the relay bot named (``pull.unchecked``)."""
+    return list(dict.fromkeys(i for i in (t.offered_by, *(i for _, replies in pull.unchecked(t) for i in replies))
+                              if i is not None))
 
 
 def _join(mem: dict, more: dict) -> dict:
@@ -899,6 +1034,13 @@ def _note_offers(a, st: State, now, listed, check):
     def offered(t) -> bool:
         return t.wide is not None and t.offered_by is not None and t.offered not in (None, pull.NONE)
 
+    def evidence(t, wide) -> list:
+        # each kept question as it is asked now and as it was asked before a reply changed what
+        # the thread's claims cover (``verify.claimed`` is part of the state's key): a result
+        # read under the other key is still what this machine read
+        return _evidence(t, wide, [x for level in _above(t) for x in (
+            _asked(a, st, t, level, wide), verify.at_level(wide, level, True), verify.at_level(wide, level, False))])
+
     def read(check, raw) -> dict:
         # The support this command's own source check returned (``_source_check``), whatever
         # is on disk by now: the write may have failed, or another command's run replaced it.
@@ -907,7 +1049,7 @@ def _note_offers(a, st: State, now, listed, check):
             return {}
         mine = _Check(got, check.rs, check.pin)
         return {t.root_id: list(seen) for t in raw if offered(t) and (seen := mine.support(
-            pull.widest(t), t.offered, t.stated, _to(t), _evidence(t, pull.widest(t)))) is not None}
+            pull.widest(t), t.offered, t.stated, _to(t), evidence(t, pull.widest(t)))) is not None}
 
     def step(check, raw, now, listed, seed=None) -> tuple[dict, set, dict, dict]:
         want = pull.offers(raw, st.lowerings, now, listed)
@@ -936,17 +1078,25 @@ def _note_offers(a, st: State, now, listed, check):
         for t in raw:
             if t.wide is not None:
                 copies.setdefault(verify.state_key(pull.widest(t)), []).append(t.root_id)
-        for t in raw:
-            if not offered(t):
-                continue  # no relay bot's offer stands
+        for t in raw:  # the support of every thread first: the order of the threads decides nothing
+            if offered(t) and check is not None:
+                wide = pull.widest(t)
+                seen = check.support(wide, t.offered, t.stated, _to(t), evidence(t, wide))
+                if seen is not None:
+                    saw[t.root_id] = list(seen)
+                    _join(mem, {t.root_id: seen})
+        # the come-downs in one order whatever the order of the threads: the lowest offer first.
+        # A read that allows it allows every copy's higher offer, and one run's results carry one time.
+        for t in sorted(raw, key=lambda t: (rank.get(_to(t) if offered(t) else None, 0), t.root_id)):
+            if not offered(t) or t.root_id in saw:
+                continue  # no relay bot's offer stands, or support is cached against it
             wide, to = pull.widest(t), _to(t)
-            seen = check.support(wide, t.offered, t.stated, to, _evidence(t, wide)) if check is not None else None
-            if seen is not None:
-                saw[t.root_id] = list(seen)
-                _join(mem, {t.root_id: seen})
-                continue
             group = [r for r in copies[verify.state_key(wide)] if r in mem]
             if not group or not under or check is None:
+                continue
+            # z3bp: channel copies can hold different offers. Support cached against one copy's
+            # (read by this command) holds the memory of all: no other copy's answer brings it down.
+            if any(r in saw for r in copies[verify.state_key(wide)]):
                 continue
             level, since = max((mem[r][0] for r in group), key=rank.get), max(mem[r][1] for r in group)
             at = check.allowed_at(wide, t.offered, t.stated) if rank.get(to, 0) < rank[level] else None
@@ -963,10 +1113,27 @@ def _note_offers(a, st: State, now, listed, check):
             check.floor = floors  # what the threads are then shown by
         if under:
             for t in raw:
-                if offered(t) and t.offered_by in want and (_refuses(t, before) or _refuses(t, floors) or (
-                        barred(t, t.offered_by) and (check is None or check(pull.widest(t), t.offered, t.stated) is not True))):
-                    # the 72 hours start when the refusal ends, and when the probation does
-                    want[t.offered_by] = int(now)
+                if not offered(t):
+                    continue
+                # z3bp: per reply, each level by itself: what the memory refuses, before or now
+                held = {*_held_back(t, before), *_held_back(t, floors)}
+                if _refuses(t, before) or _refuses(t, floors):
+                    held.add(t.offered_by)
+                sure = None  # the offer is confirmed: asked once, and only for a barred reply
+                # a confirmation is of the offer: it excuses a barred reply of the offer's own
+                # level and of no other, since no check confirms a higher level
+                own = {t.offered_by, *(pull.unchecked(t)[0][1] if pull.unchecked(t) else ())}
+                for i in _waits(t):
+                    if i not in want:
+                        continue
+                    if i not in held and barred(t, i):
+                        if sure is None and i in own:
+                            sure = check is not None and check(pull.widest(t), t.offered, t.stated) is True
+                        if i not in own or not sure:
+                            held.add(i)
+                    if i in held:
+                        # the 72 hours start when the refusal ends, and when the probation does
+                        want[i] = int(now)
             for t in raw:
                 if t.narrowed_by in want:
                     key, mark, wide = pull.narrow_key(t.root_id, t.narrowed), pull.narrow_key(t.root_id), pull.widest(t)
@@ -1011,12 +1178,13 @@ def _note_offers(a, st: State, now, listed, check):
     if _min_cli(a, st) is not None or _ruleset_outdated(a, st) is not None:
         return None
     if check is not None:  # the memory as it stands now, whichever step computed it
-        check.floor = _floors(a.raw, st.refusals, st.refused)
+        check.floor, check.at = _floors(a.raw, st.refusals, st.refused), _floor_times(a.raw, st.refusals, st.refused)
     floors = _floors(a.raw, st.refusals, st.refused)
     held = {t.offered_by for t in a.raw if _refuses(t, floors)}
+    held |= {i for t in a.raw for i in _held_back(t, floors)}  # z3bp: each level the memory refuses
     held |= {t.narrowed_by for t in a.raw if _narrow_refused(t, st)}
     # cftg: no wait of a key on probation runs; only this machine's confirmation applies its word
-    held |= {i for t in a.raw for i in (t.offered_by, t.narrowed_by) if barred(t, i)}
+    held |= {i for t in a.raw for i in (t.narrowed_by, *_waits(t)) if barred(t, i)}
     return {i: at for i, at in st.lowerings.items() if i not in held}
 
 
@@ -1028,6 +1196,7 @@ class _Check:
         # ha3b: per widest state (``verify.state_key``), the level this machine's memory of a
         # refusal holds (``_floors``): no cached answer confirms a lowering below it
         self.floor: dict = dict(floor or {})
+        self.at: dict = {}  # per widest state, the time of that memory (``_floor_times``); none: never passed
 
     def __call__(self, adv, level, stated=()):
         said = verify.lowering(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
@@ -1036,6 +1205,25 @@ class _Check:
         if said is True and held is not None and pull._RANK.get(to, 0) < pull._RANK[held]:
             return None  # the memory refuses it: ``_note_offers`` ends that, on a later read
         return said
+
+    def plain(self, adv, level, stated=()):
+        """What a curator's lowering is judged by (``pull.standing``): the memory is of what
+        a relay bot may lower, and does not hold a curator's word for good. A confirmation
+        counts beside a memory that holds more only when it was read after the memory's
+        support (``at``): an older answer, still fresh, confirms nothing against a newer read."""
+        said = verify.lowering(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
+        key = verify.state_key(adv)
+        held = self.floor.get(key)
+        if said is True and held is not None and pull._RANK.get(level, 0) < pull._RANK[held]:
+            read = self.allowed_at(adv, level, stated)
+            if read is None or not read > self.at.get(key, float("inf")):
+                return None
+        return said
+
+    def floor_of(self, adv):
+        """The level this machine's memory of a refusal holds for the widest state ``adv``,
+        or None (z3bp): ``pull.standing`` applies no relay-bot level below it."""
+        return self.floor.get(verify.state_key(adv))
 
     def allowed_at(self, adv, level, stated=()):
         return verify.allowed_at(adv, level, self.cache, time.time(), self.rs, stated, self.pin)
@@ -1061,7 +1249,9 @@ def _lowering_check(a, st: State):
         cache, rs = _cache(a, st, s), ruleset.load()
     except Exception:  # a damaged ruleset: nothing is settled, and every alert is still shown and notified
         return None
-    return _Check(cache, rs, _pin(a, st), _floors(a.raw, st.refusals, st.refused))
+    check = _Check(cache, rs, _pin(a, st), _floors(a.raw, st.refusals, st.refused))
+    check.at = _floor_times(a.raw, st.refusals, st.refused)
+    return check
 
 
 def _mend(st: State) -> None:
@@ -1213,7 +1403,9 @@ def _source_lines(a, st: State, s: config.Settings, threads: list, fresh: dict |
             continue
         what = f"a retraction of {ident}" if refused == pull.NONE else f"a withdrawal of {ident}" \
             if refused == pull.WITHDRAWN else f"a lowering of {ident} to {refused}"
-        states = [_asked(a, st, t, refused)] + (_evidence(t, pull.widest(t)) if mine else [])
+        wide = pull.widest(t)  # the evidence the memory is kept from (``_note_offers``)
+        states = [_asked(a, st, t, refused)] + (
+            _evidence(t, wide, [_asked(a, st, t, level, wide) for level in _above(t)]) if mine else [])
         out += [f"source check: {what} is not applied: the source supports {r['source']} for {name}"
                 for x in states for name, r in named(x, verify.result_for(x, cache) or {})
                 if r["why"] == "below-source" and (not mine or pull._RANK.get(r["source"], 0) > pull._RANK[_to(t)])]
@@ -1249,7 +1441,9 @@ def cmd_verify(a, st: State, s: config.Settings) -> int:
     print(f"source check: {found.count(verify.CONFIRMED)} confirmed, {found.count(verify.CONTRADICTED)} "
           f"contradicted, {found.count(verify.UNKNOWN)} not verified")
     if a.asked and (check := _lowering_check(a, st)) is not None:
-        said = [check(pull.widest(t), level, t.stated) for t in a.raw for level in pull.asks(t)]
+        # a curator's word is judged without the memory of a relay bot's refused lowering
+        said = [(check if t.offered_by is not None and level == t.offered else check.plain)(
+            pull.widest(t), level, t.stated) for t in a.raw for level in pull.asks(t)]
         if said:
             print(f"source check: {len(said)} lowerings, withdrawals or retractions asked about: "
                   f"{said.count(True)} confirmed, {said.count(False)} contradicted, {said.count(None)} not settled")
@@ -1340,7 +1534,7 @@ def _stale_since(a, st: State) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(since, schema.MAX_TIMESTAMP)))
 
 
-def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True) -> int:
+def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True, catalog_lines: bool = True) -> int:
     threads, pairs = _matches(a, st)
     if a.json:
         cache = _cache(a, st, s)
@@ -1389,6 +1583,8 @@ def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True) -> in
             print(f"  CRITICAL: {_title(t, s)} (id {t.adv.id}, {_thread_ref(t)})")
     for line in _source_lines(a, st, s, threads) if source_lines else ():
         print(line)
+    if catalog_lines:
+        _catalog_print(a, st)
     print(f"{len(threads)} advisories, {len(pairs)} matches on this machine")
     return 0
 
@@ -1764,17 +1960,19 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
     threads, pairs = _matches(a, st)  # one inventory collection per run (the hook's time budget)
     pending, held, grants, loose = _interrupts(a, st, s, pairs)
     pending, held = _reserve(st, pending, held, grants, loose)  # before anything is reported
+    # read once: what the JSON says and what the catalog fetch below is decided by never differ
+    stale, unverified = _stale_since(a, st), _unverified(a, st)
     if a.json:
         cache, old = _cache(a, st, s), _ruleset_outdated(a, st)
         out = {"pull_error": res.error, "ignored_env": a.ignored_env,
-               "stale_since": _stale_since(a, st), "unverified": _unverified(a, st),
+               "stale_since": stale, "unverified": unverified,
                "min_cli": _min_cli(a, st), "ruleset_outdated": old,
                "matches": [_match_json(t, m, cache, old is None) for t, m in pairs],
                "unseen_critical": sorted({r for t, _ in pending for r in t.root_ids}),
                "held_critical": sorted({r for t, _ in held for r in t.root_ids})}
     elif not a.quiet:
         a.json = False
-        cmd_check(a, st, s, source_lines=False)  # printed below, once the sources are read
+        cmd_check(a, st, s, source_lines=False, catalog_lines=False)  # printed below, once the sources are read
     withheld: set = set()  # cftg: what a probation begun since ``_reserve`` kept from being sent
 
     def send(them, loose, pairs, withheld) -> int:
@@ -1818,16 +2016,40 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
             pending = pending + late
             if not a.quiet and before != levels():
                 print("After the source check:")  # what was listed above is no longer what stands
-                cmd_check(a, st, s, source_lines=False)
+                cmd_check(a, st, s, source_lines=False, catalog_lines=False)
         for line in () if a.quiet else _source_lines(a, st, s, threads, got):
             print(line)
     # 53fy: a critical this machine was notified of whose fixed version the source contradicts
     status = correct(pairs, got) or status
     pending = [x for x in pending if x[0].root_id not in withheld]  # held, not an interrupt
+    # 8nb4: the catalog, once every notification and correction of this run was sent. A run
+    # that interrupts does no catalog work at all, not even a read of the stored catalog:
+    # the session-start hook says its line only once this command has ended. A run whose
+    # pull failed, or whose alerts are stale or unverified (the hook's second line), fetches
+    # nothing and matches what is stored. The next run reads it.
+    if not pending and not res.error and stale is None and unverified is None:
+        cat = _catalog_pull(a, st, s.mirror_url)
+        if cat["result"] not in _CATALOG_QUIET:
+            _err(f"catalog: {cat['result']} (using the last stored catalog)")
+    if not (pending or a.quiet or a.json):
+        _catalog_print(a, st)
     if a.json:
         out["held_critical"] = sorted({*out["held_critical"], *(r for r in out["unseen_critical"] if r in withheld)})
         out["unseen_critical"] = [r for r in out["unseen_critical"] if r not in withheld]
+        listed, new = [], []
+        try:  # nothing of the catalog can cost the alert object or the exit status
+            found = [] if pending else _catalog(a, st)
+            listed = [_catalog_json(e, m) for e, m in found]
+            # what the session-start hook says once, quietly
+            new = catalog.unseen(st, a.root, {e.event_id for e, _ in found}) if found else []
+        except Exception:  # noqa: BLE001
+            listed, new = [], []
+            _err(CATALOG_FAILED)
+        out["catalog"], out["catalog_unseen"] = listed, len(new)
         print(json.dumps(out, indent=2))
+        if new and os.environ.get(CATALOG_TOLD_ENV) == "1":
+            sys.stdout.flush()
+            catalog.mark_told(st, a.root, new)  # the last act: after the caller has the count
     return EXIT_UNSEEN_CRITICAL if pending else status
 
 

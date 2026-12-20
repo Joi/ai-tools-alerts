@@ -77,7 +77,7 @@ from .state import EVENT_KEYS, State
 __all__ = ["FILES", "FetchError", "PULL_ERRORS", "MAX_FETCH_BYTES", "MAX_EVENTS", "PullResult", "Thread",
            "fetch", "default_fetch", "advisories", "active", "bundled_manifest",
            "parse_translation", "translation_title", "threads_from",
-           "STALE_EVENT_S", "STALE_MANIFEST_S", "freshness", "stale_since",
+           "STALE_EVENT_S", "STALE_MANIFEST_S", "freshness", "stale_since", "unchecked",
            "MAX_AHEAD_S", "CHAT_KIND", "ChannelSpecError", "channel_ids", "unverified",
            "bundled_cert", "SECOND_TIMEOUT", "head_clock", "CURATOR_HOLD_S", "NONE", "standing", "asks",
            "widest", "UNCHECKED_LOWERING_S", "offers", "narrow_key", "WITHDRAWN", "unchecked_level"]
@@ -100,6 +100,7 @@ _RANK = {"notice": 1, "high": 2, "critical": 3}
 CURATOR_HOLD_S = 14 * 86400  # c1g2: a curator's word on a relay-bot thread holds this long unchecked
 NONE = ruleset.NONE  # the level a retraction publishes
 WITHDRAWN = wire.WITHDRAWN  # y484: what a relay-bot withdrawal publishes; no level, and never a curator's word
+_LOW = {WITHDRAWN: 0, **_RANK}  # z3bp: what a relay bot's word can be, in order
 # tavj: a relay-bot lowering this machine's check cannot settle applies once checkpoints
 # this far apart have listed it
 UNCHECKED_LOWERING_S = 72 * 3600
@@ -158,6 +159,14 @@ class Thread:
     offered_by: str | None = None
     stated: tuple = ()
     waiting: str | None = None
+    # z3bp, while a relay bot's word stands below ``wide`` (``offered_by`` is set). ``lows``:
+    # ((level, (reply ids)), ...), lowest level first: each level the relay bot named, from
+    # its newest word up, with the first and the newest reply since which its word has stayed
+    # at that level or below (one id when they are the same reply). A withdrawal counts as a
+    # word for notice. What may apply without the check's confirmation (``unchecked``): the
+    # first entry is the offer's (notice for a withdrawal), the others are the levels a reader
+    # stays at while the offer waits or is refused.
+    lows: tuple = ()
     # swfe, a relay-bot thread only. ``narrowed``: the products list last published that does
     # not stand for every entry of ``wide``'s (the join never applies it); None: none.
     # ``narrowed_by``: the id of the relay-bot reply that published it (the first of them
@@ -567,6 +576,20 @@ def _fetch(base_url, state: State, get, root_pubkey: str, now: float, second: st
     settle(fetched, None, keep=applied, at=min(now, cp.created_at))
     if res.error is not None:  # the applied events do not fit: nothing new is trusted
         return done()
+    # z3bp (the form of ai-tools-alerts#nrwt a kept level needs): a wait counts only while
+    # checkpoints list its reply and its root. A checkpoint that omits either ends the wait
+    # here, before it is stored, whatever command took it: a death between the two writes
+    # leaves a wait started again under the old checkpoint, the safe side. Without this a
+    # reply omitted and listed again, both by ``pull`` alone, would keep its first time, and
+    # a level the relay bot named before would stand by it.
+    if not state.unverified_damaged:
+        def listed(i) -> bool:
+            ev = have.get(i) or state.events.get(i)
+            return i in cp.events and ev is not None and _thread_ref(ev) in cp.events
+        waits = {i: at for i, at in state.lowerings.items() if listed(i)}
+        if waits != state.lowerings:
+            state.lowerings = waits
+            state.save_unverified()
     # 5. save: the checkpoint file first, then the events, then the record.
     state.set_trust(root_pubkey, cert, cp, applied)
     state.save_trust()
@@ -1000,11 +1023,13 @@ class _Hold:
     alias, clear ``fixed`` or put a product in another spelling in an entry's place:
     each is a widening for matching, and none may weaken what a check is asked about."""
     __slots__ = ("wide", "until", "offered", "aliases", "fixed", "names", "_seen", "offered_by",
-                 "narrowed", "narrowed_by", "keys")
+                 "narrowed", "narrowed_by", "keys", "lows", "run")
 
     def __init__(self, adv: Advisory):
         self.until, self.offered, self.aliases, self.fixed, self.names, self._seen = None, None, [], {}, {}, set()
         self.offered_by = None  # tavj: the relay-bot reply that published ``offered``
+        self.lows: dict = {}  # z3bp: {level the relay bot named: [the first reply, the newest]} (``word``)
+        self.run = None  # the first reply of the bot's newest word said again and again: a released reader's witness
         self.narrowed = self.narrowed_by = None  # swfe: the published narrowing and its reply
         self.keys: dict = {}  # narrow_key of every narrowing published, in order
         self.widen(adv)
@@ -1022,6 +1047,46 @@ class _Hold:
     def widen(self, adv: Advisory) -> None:
         self.wide = adv
         self.note(adv)
+
+    def word(self, q: str, reply: str) -> None:
+        """The relay bot's word is now ``q``: a level below the widest state's, or
+        ``WITHDRAWN``, below every level (z3bp). ``lows`` keeps, per level the bot named,
+        the first and the newest reply since which its word has stayed at that level or
+        below: what a reader stays at while a lower word waits or is refused
+        (``_level_standing``). Every entry below ``q`` goes: the bot no longer says so
+        little. Every entry left has ``reply`` as its newest. A withdrawal the check does
+        not confirm is read as a lowering to notice from its reply, so it starts the
+        notice entry where there is none. ``offered`` is the newest word and
+        ``offered_by`` the first reply of its entry: a level the bot returns to after
+        going lower keeps the reply it first said it with, and its wait. ``run``: the reply
+        that first said the newest word since the bot last said another, which is the one
+        reply a reader to 0.8.6 waits on: kept as a witness of the lowest level, so this
+        reader never waits where that one has finished."""
+        if self.offered != q or self.run is None:
+            self.run = reply
+        for level in [x for x in self.lows if _LOW[x] < _LOW[q]]:
+            del self.lows[level]
+        for e in self.lows.values():
+            e[1] = reply
+        self.lows.setdefault(q, [reply, reply])
+        if q == WITHDRAWN and _RANK[self.wide.level] > _RANK["notice"]:
+            self.lows.setdefault("notice", [reply, reply])
+        self.offered, self.offered_by = q, self.lows[q][0]
+
+    def clear(self, offered: str | None = None) -> None:
+        """No relay bot's word stands below the widest state: a block that named its level
+        or raised it applied, or a curator named a level or retracted (``offered``: what
+        the curator published, for the member's check). Every kept level goes with it."""
+        self.offered, self.offered_by, self.run = offered, None, None
+        self.lows.clear()
+
+
+def _lows(h: _Hold) -> tuple:
+    """``Thread.lows`` of the hold: its entries for notice and high, lowest first, each with
+    its first and newest reply; the lowest also with ``run``, between the two."""
+    kept = sorted((kv for kv in h.lows.items() if kv[0] != WITHDRAWN), key=lambda kv: _LOW[kv[0]])
+    return tuple((level, tuple(dict.fromkeys((first, *((h.run,) if not n and h.run is not None else ()), newest))))
+                 for n, (level, (first, newest)) in enumerate(kept))
 
 
 def _missing(h: _Hold) -> tuple:
@@ -1097,14 +1162,10 @@ def _bot_reply(t: list, h: _Hold, ev: dict, p: dict, dropped: Counter) -> None:
     and reads it as a lowering to notice otherwise. A later block that names a level
     replaces it like any offer."""
     if wire.is_withdrawal(p):
-        if h.offered != WITHDRAWN or h.offered_by is None:
-            h.offered_by = ev["id"]  # sent again, it keeps the first reply: its wait goes on
-        h.offered = WITHDRAWN
+        h.word(WITHDRAWN, ev["id"])  # sent again, it keeps the first reply
         return
     if set(p) == {"level"} and wire.is_lowering(p, h.wide.level):
-        if h.offered != p["level"] or h.offered_by is None:
-            h.offered_by = ev["id"]  # the same level offered again keeps the first reply: its wait goes on
-        h.offered = p["level"]
+        h.word(p["level"], ev["id"])  # the same level offered again keeps the first reply: its wait goes on
         if h.until is not None and not t[1] and _RANK[p["level"]] > _RANK[t[0].level]:
             # below the widest level and above what the curator holds it at: a raise to a reader
             t[0], t[2], t[7] = replace(t[0], level=p["level"]), ev["created_at"], True
@@ -1123,7 +1184,7 @@ def _bot_reply(t: list, h: _Hold, ev: dict, p: dict, dropped: Counter) -> None:
     t[10].update(i.casefold() for i in new.aliases)  # for renewals: an alias once held stays
     level = used.get("level")
     if level is not None:
-        h.offered = h.offered_by = None  # a block that applied names the widest state's level or raises it
+        h.clear()  # a block that applied names the widest state's level or raises it
     if h.until is None:
         t[0], t[2] = new, ev["created_at"]
         t[7] = t[7] or "title" in used or "level" in used
@@ -1201,7 +1262,8 @@ def threads_from(events, m: Manifest, dropped: Counter | None = None) -> list[Th
         if first == "retract":
             t[1], t[2] = True, at
             if h is not None:  # held, and published for the member's check; said again, it renews
-                h.offered, h.until, t[3], h.offered_by = NONE, at + CURATOR_HOLD_S, True, None
+                h.clear(NONE)
+                h.until, t[3] = at + CURATOR_HOLD_S, True
             continue
         if t[1]:
             continue  # retracted and held: only a retraction renews it
@@ -1215,7 +1277,7 @@ def threads_from(events, m: Manifest, dropped: Counter | None = None) -> list[Th
                     t[7] = True
                 acted = True  # the same level said again renews a hold
                 if h is not None:
-                    h.offered, h.offered_by = want if _RANK[want] < _RANK[h.wide.level] else None, None
+                    h.clear(want if _RANK[want] < _RANK[h.wide.level] else None)
                     t[12].append((want, None))  # a curator's word carries no claim
         if p is not None:
             try:
@@ -1244,8 +1306,7 @@ def threads_from(events, m: Manifest, dropped: Counter | None = None) -> list[Th
                     if wide is not None:
                         h.widen(wide)
                     if isinstance(p.get("level"), str) and p["level"] in _RANK:
-                        h.offered = p["level"] if _RANK[p["level"]] < _RANK[h.wide.level] else None
-                        h.offered_by = None
+                        h.clear(p["level"] if _RANK[p["level"]] < _RANK[h.wide.level] else None)
                         t[12].append((p["level"], None))
         if acted:
             t[3] = True
@@ -1262,6 +1323,7 @@ def threads_from(events, m: Manifest, dropped: Counter | None = None) -> list[Th
                                              "held_fixed": tuple(sorted(h.fixed.items())),
                                              "held_products": _missing(h), "stated": tuple(said),
                                              "offered_by": h.offered_by if h.offered is not None else None,
+                                             "lows": _lows(h),
                                              "narrowed": h.narrowed, "narrowed_by": h.narrowed_by,
                                              "narrowings": tuple(h.keys)}
         # ``ok``: every id and alias the thread has held. A later patch that drops an
@@ -1350,12 +1412,23 @@ def unchecked_level(t: Thread) -> str | None:
     return "notice" if t.wide is not None and _RANK[t.wide.level] > _RANK["notice"] else None
 
 
+def unchecked(t: Thread) -> tuple:
+    """What may apply to the thread without the check's confirmation (z3bp), lowest level
+    first: ((level, (reply ids)), ...), ``Thread.lows`` while a relay bot's word stands.
+    The first entry is the offer's own (notice for a withdrawal); the others are the
+    levels the relay bot named before it and has not gone above since. A level applies
+    when one of its replies has stood (``_level_standing``). () for a curator's offer,
+    and for a withdrawal of a thread that stands at notice."""
+    return t.lows if t.wide is not None and t.offered_by is not None else ()
+
+
 def offers(threads, held: dict, now, listed) -> dict:
     """The member's record of unchecked relay-bot lowerings and narrowings as it should be
     under the checkpoint issued at ``now`` that lists ``listed`` (``head_clock``): {the reply's id:
     the issue time of the checkpoint this machine held when it first saw one list the
     reply}. Kept: a reply that is still its thread's standing offer (``offered_by``, or
-    ``narrowed_by`` for a published narrowing) and that the
+    ``narrowed_by`` for a published narrowing) or one a level the relay bot named rests
+    on (``unchecked``, z3bp: the first and the newest reply of each), and that the
     checkpoint lists, with its root, at the earlier of its recorded time and ``now``.
     Everything else is dropped, so a lowering a checkpoint stops listing, or one a raise
     replaced, starts again from nothing. Without a checkpoint the record is unchanged.
@@ -1366,7 +1439,8 @@ def offers(threads, held: dict, now, listed) -> dict:
     out = {}
     for t in threads:
         # swfe: a published narrowing is recorded by its reply as a lowering is
-        for i in (t.offered_by if t.offered not in (None, NONE) else None, t.narrowed_by):
+        for i in dict.fromkeys((t.offered_by if t.offered not in (None, NONE) else None, t.narrowed_by,
+                                *(i for _, replies in unchecked(t) for i in replies))):
             if i is not None and i in listed and t.root_id in listed:
                 at = held.get(i)
                 out[i] = int(min(at, now)) if type(at) is int else int(now)
@@ -1427,6 +1501,16 @@ def _level_standing(t: Thread, now: float | None = None, check=None, since=None)
     check lasts a curator's 14 days and no longer, a relay bot's applies after 72 hours of
     signed checkpoints, and one the member's source contradicts never applies at all.
 
+    z3bp: a level the relay bot named before its newest word, and has not gone above
+    since, stays applied while the newest waits or is refused (``unchecked``): the thread
+    is at the lowest such level one of whose replies (the first and the newest that said
+    that level or less) has stood, and ``waiting`` names the lowest level while it waits.
+    The check never confirms such a level: it applies by having stood, and the member's
+    memory of support (``check.floor_of(widest state)``, a level or None) refuses every
+    level below what it holds, the offer's among them. ``check`` is asked about a relay
+    bot's offer as it is called, and about a curator's word by ``check.plain`` when it has
+    one. With a check that says False and no memory, nothing applies.
+
     A relay bot's withdrawal (y484, ``offered`` is ``WITHDRAWN``) is judged when no
     curator's hold is in force, by one answer, ``check(advisory, "withdrawn", stated)``.
     True: the thread is retracted, so ``active`` shows it nowhere. False (the source
@@ -1438,8 +1522,14 @@ def _level_standing(t: Thread, now: float | None = None, check=None, since=None)
     if t.wide is None or (t.held_until is None and t.offered is None):
         return t
 
-    def says(level):
-        return check(widest(t), level, t.stated) if check is not None else None
+    def says(level, mine=False):
+        # ``mine``: the question is about a relay bot's lowering, which the member's memory of
+        # a refusal may hold back (``check`` itself). A curator's word is judged by the cached
+        # answer alone (``check.plain``, where the check has one): the memory is of what a
+        # relay bot may lower, and a channel copy's must not hold a curator's lowering.
+        if check is None:
+            return None
+        return (check if mine else getattr(check, "plain", check))(widest(t), level, t.stated)
 
     def base(refused=None, waiting=None) -> Thread:
         same = t.adv == t.wide and not t.retracted  # else the translations describe the held state
@@ -1452,19 +1542,36 @@ def _level_standing(t: Thread, now: float | None = None, check=None, since=None)
         return t if ask is None or says(ask) is not False else base(ask)
     # y484: ``low`` is the level the offer lowers the thread to. For a relay bot's
     # withdrawal that is notice, and only unchecked: confirmed, the thread is hidden.
-    low, said = unchecked_level(t), says(t.offered) if t.offered is not None else None
+    bot = t.offered_by is not None
+    low, said = unchecked_level(t), says(t.offered, bot) if t.offered is not None else None
     if t.offered == WITHDRAWN:
         if said is True:
             return replace(base(), retracted=True)
         if low is None:  # it stands at notice: nothing to lower
             return base(WITHDRAWN if said is False else None)
-    if said is True or (said is None and low not in (None, NONE) and _stood(t.offered_by, now, since)):
+    if said is True:
         return replace(base(), retracted=True) if low == NONE else replace(base(), adv=replace(t.wide, level=low))
-    # waiting: only where the wait can run out (a record is kept, and it holds this reply:
-    # not for a CLI that applies nothing unchecked, not for a thread whose refusal stands)
-    unsettled = (said is None and low not in (None, NONE) and since is not None
-                 and t.offered_by is not None and t.offered_by in since)
-    return base(t.offered if said is False else None, low if unsettled else None)
+    # z3bp: not confirmed. The levels the relay bot named, from the lowest: one applies when
+    # a reply of its has stood. ``floor``: the level the member's memory of a refusal holds
+    # (``check.floor_of``, where the check has one): nothing below it applies. A check that
+    # says False and has no memory, or whose memory holds nothing here, lets nothing apply.
+    entries = unchecked(t)
+    ask = getattr(check, "floor_of", None) if bot else None
+    floor = ask(widest(t)) if ask is not None else None
+
+    def open_(level) -> bool:
+        return not (said is False and level == low) and (floor is None or _RANK[level] >= _RANK[floor])
+
+    refused = t.offered if said is False else None
+    # waiting: only where the wait can run out (a record is kept, and it holds a reply of the
+    # lowest level: not for a CLI that applies nothing unchecked, not for a refusal that stands)
+    waits = (said is None and bool(entries) and open_(entries[0][0]) and since is not None
+             and any(i in since for i in entries[0][1]))
+    if said is not False or floor is not None:
+        for n, (level, replies) in enumerate(entries):
+            if open_(level) and any(_stood(i, now, since) for i in replies):
+                return replace(base(refused, entries[0][0] if waits and n else None), adv=replace(t.wide, level=level))
+    return base(refused, entries[0][0] if waits else None)
 
 
 def active(threads: list[Thread], now: float | None = None, listed=None, check=None, *,

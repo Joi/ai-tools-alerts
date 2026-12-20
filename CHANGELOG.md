@@ -15,6 +15,28 @@ What changed.
 
 What does not change. The page's prose sets no level in this pass, and nothing but a journaled root is written to the state. A read that fails, a 404 with no repository entry, a page that does not parse: the notice stays, and is read again when its turn comes. Cursor GHSA-9c7f-cw7v-hw39 stays a notice (eleven days old at first sight), and so does Hermes CVE-2026-153026 (a CVE first id, ai-tools-alerts#92pz). A notice composed more than a week after its publication and listed before this release counts as old, since its first sight is not on record. A notice that lists several advisories of one fix is not raised.
 
+The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.6.
+
+What was missing. The poster publishes every in-scope advisory to a catalog channel, which the mirror serves as `catalog.json` (ai-tools-alerts#q03f). No reader used it: a member running a catalog product, or a channel product affected by a notice, was told nothing unless the advisory also became an alert.
+
+What changed.
+
+- `pull` and `run` fetch `catalog.json` after the alerts. `check` and `run` print each entry that matches this machine and that no alert covers under the heading `Catalog advisories that match this machine`, one `CATALOG <LEVEL>:` line each with its source and what the advisory recommends. `run --json` adds `catalog` (the matches) and `catalog_unseen` (how many the session-start hook has not mentioned; a `may apply` match counts).
+- A catalog entry never interrupts: no notification, no exit 2, never in `matches` or `unseen_critical`, no `plan`, never auto-applied, whatever its level. The summary line and `check --json` are unchanged.
+- The session-start hook prints `AITOOLS-NOTE: an advisory in the catalog matches this machine (not urgent); run aitools-alerts check` the first time an entry matches. The hook sets `AITOOLS_ALERTS_CATALOG_TOLD=1`; only then does the CLI record the entry as told, so a hook copied before this release, a skill or a person at a prompt uses nothing up. A hook stopped between the CLI's record and its own line loses that one note, and two sessions that start at the same moment can each say it; `check` lists the entry either way.
+- The skills and `snippets/AGENTS.md` describe the two JSON keys and the rule: a catalog entry is notify only.
+- An alert thread for the same advisory and product governs: the entry is hidden, also after the thread was retracted or a correction dropped the alias or the product. Entries that share an id, directly or through another entry, are one advisory.
+
+What a reader trusts. A catalog event counts when its signature verifies, its key is a poster of the root-signed manifest, and it is a root bound to the catalog channel alone; the manifest's `retracted` list applies. No signed checkpoint lists catalog events (released readers refuse a checkpoint that names one), so the mirror can withhold an entry or serve an older file. The CLI keeps what it has accepted and merges each fetch into it, so an entry this machine holds is not replaced by an older one; a withheld entry leaves a member where 0.8.6 is.
+
+What does not change. Nothing in the catalog path can delay or fail an alert. The fetch runs after every notification and correction of a run, under its own lock (never waited for), with 10 seconds for the request and 5 seconds of signature checks. A run that interrupts does no catalog work at all, not even a read of the stored catalog, because the session-start hook prints its line only once the command has ended. A run whose pull failed, or whose alerts are stale or unverified, makes no catalog request and lists what is stored. A catalog failure is one line (on stderr in `run`, in `pull`'s own line) and changes no exit code and no alert output.
+
+A key that the manifest drops is a rollback boundary for the catalog: its entries do not count, their dates included, so an older entry for the same advisory by a key that remains shows again while the mirror serves it (unless the size caps had evicted entries up to its date: nothing at or before that date returns, whoever signed it). The manifest is read from the state directory at the moment of use, so a pull that another process finishes during the catalog request governs.
+
+For members: copy the hook, the skill and the snippet again to get the note and the rule; the CLI alone already lists the matches in `check`.
+
+Not in this release: a signed checkpoint for the catalog, and a source check for catalog-only matches.
+
 The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
 
 What was wrong. A refusal was remembered as the thread's id alone, with no level and no time.
@@ -36,6 +58,29 @@ What changed.
 A downgrade. A reader of 0.8.6 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
 
 Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
+
+A level a relay-bot lowering reached stays applied while a second, lower lowering waits or is refused (ai-tools-alerts#z3bp, the second part; the first was ai-tools-alerts#ha3b). Reader, mirror page and one step of the signer. No wire format, schema version, ruleset, manifest, ledger or state file change. A rollback is installing 0.8.6.
+
+What was wrong. A thread had one published lowering at a time. A second, lower one replaced the first, and a reader whose check could not settle it showed the thread's widest level for 72 hours of checkpoints: critical, lowered to high weeks ago, lowered to notice today, showed critical again for three days.
+
+What changed.
+
+- The reader keeps each level the relay bot named below the thread's, with the first and the newest reply that said that level or less, until the bot goes above it. The thread stays at the lowest such level one of whose replies has stood 72 hours while the newest lowering waits or is refused. A withdrawal counts as the bot's word for notice.
+- The check never confirms a kept level. The memory of support (ai-tools-alerts#ha3b) refuses every level below what a source supported, each level by itself, and the question of each kept level stays asked as evidence: a thread whose source supports critical shows critical.
+- `pull` ends the wait of a reply that the checkpoint it accepts does not list with its root, before it stores the checkpoint. A reply omitted and listed again starts its 72 hours again, whatever command took the checkpoints.
+- A curator's lowering of a relay-bot thread is judged by the check's answer without the memory of a relay bot's refused lowering, unless that answer is older than the memory.
+- The mirror page keeps a time for every such reply and shows the same level; for two channel copies it shows the higher. The signer lists a withdrawal reply a reader needs to build the same thread.
+
+Readers already installed do not change. A second, lower lowering their check cannot confirm:
+
+| Reader | What it shows |
+|---|---|
+| v0.1.4 to v0.1.8 | Skips every relay-bot lowering. The thread stays at its root's level. |
+| v0.2.0, v0.2.1 | Applies the newest lowering only when its own check confirms it. The thread returns to its root's level and stays there. |
+| v0.3.0 to v0.8.6 | The widest level for 72 hours of checkpoints, then the lower one. |
+| With this change | The level it showed, then the lower one. |
+
+Not in this change: the poster still sends no second lowering on a thread (`recompute.below_widest`); removing that hold and lowering OpenSSH again is ai-tools-alerts#1qdg, after a release carries this.
 
 ## 0.8.6 — 2026-12-20
 

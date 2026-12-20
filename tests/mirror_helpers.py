@@ -12,6 +12,7 @@ FIXTURE_ROOT = json.loads((FIXTURE_MIRROR / "manifest.json").read_text())["pubke
 T0 = 4070908800  # 2099-01-01T00:00:00Z
 SECOND = "https://second.example.invalid/trust/"  # the second origin of the tests
 CHANNELS = json.loads((Path(__file__).parents[1] / "spec" / "channels.json").read_text())
+CATALOG = json.loads((Path(__file__).parents[1] / "spec" / "catalog-channel.json").read_text())["catalog"]
 
 
 def iso(ts: int) -> str:
@@ -87,7 +88,7 @@ class Mirror:
         channel, and are not dated after the checkpoint."""
         from aitools_alerts import pull
         man, chans = self.man, frozenset(CHANNELS.values())
-        return [e["id"] for evs in self.events.values() for e in evs
+        return [e["id"] for name in ("feed.json", "critical.json") for e in self.events[name]
                 if isinstance(e, dict) and nostr.verify_event(e) and manifest.role_of(man, e["pubkey"]) is not None
                 and pull._bound(e, chans) and e["created_at"] <= at]
 
@@ -97,7 +98,7 @@ class Mirror:
         ``self.clock`` (never before the certificate). ``store`` makes
         it the one served until the next call."""
         if now is None:  # the newest event the signer's clock has reached: never a hostile event's date
-            near = [e["created_at"] for evs in self.events.values() for e in evs
+            near = [e["created_at"] for name in ("feed.json", "critical.json") for e in self.events[name]
                     if isinstance(e, dict) and isinstance(e.get("created_at"), int) and e["created_at"] <= self.clock]
             now = max(near + [self.cert["created_at"]])
         if ids is None:
@@ -146,6 +147,24 @@ class Mirror:
     def root_post(self, sec, adv=None, files=("feed.json", "critical.json"), **kw):
         return self.post(sec, schema.render_post(adv or advisory(), "Body line."), files=files, **kw)
 
+    def catalog_post(self, sec, adv=None, created_at=T0 + 100, h="catalog", tags=(), content=None, store=True):
+        """A root in the catalog channel (8nb4), served in catalog.json: ``adv``'s block
+        under a two-line body, or ``content`` as it is. ``h``: "catalog", another channel
+        id, or None for no h tag beyond ``tags``. Never in a checkpoint: ``honest_ids``
+        binds to the alert channels."""
+        tags = [list(t) for t in tags]
+        if h is not None:
+            tags.insert(0, ["h", CATALOG if h == "catalog" else h])
+        if content is None:
+            content = schema.render_post(adv, f"{adv.level.upper()}: {adv.title}\nSource: {adv.sources[0].url}")
+        ev = nostr.sign_event(sec, {"created_at": created_at, "kind": 9, "tags": tags, "content": content})
+        if store:
+            self.events.setdefault("catalog.json", []).append(ev)
+        return ev
+
+    def has_catalog(self) -> bool:
+        return "catalog.json" in self.events or "catalog.json" in self.raw
+
     def reply(self, sec, root_ev, text, created_at=T0 + 200):
         return self.post(sec, text, created_at=created_at, tags=[["e", root_ev["id"], "", "root"]])
 
@@ -173,6 +192,8 @@ class Mirror:
         """The mirror's five files in the directory ``path``; returns its file:// URL."""
         for name in ("manifest.json", "feed.json", "critical.json", "checkpoint-key.json", "checkpoint.json"):
             (Path(path) / name).write_bytes(self.body(name))
+        if self.has_catalog():
+            (Path(path) / "catalog.json").write_bytes(self.body("catalog.json"))
         return Path(path).as_uri() + "/"
 
     def fetch(self, url: str, timeout=None) -> bytes:
@@ -181,6 +202,11 @@ class Mirror:
             if self.second.get(name) is None:
                 raise OSError(f"second origin: no such file {name}")
             return self.second[name]
+        if name == "catalog.json":
+            if not self.has_catalog() or self.raw.get(name, b"") is None:
+                from aitools_alerts import pull
+                raise pull.FetchError("http 404")
+            return self.body(name)
         if name not in ("manifest.json", "feed.json", "critical.json", "checkpoint-key.json", "checkpoint.json"):
             raise OSError(f"no such file {name}")
         return self.body(name)
