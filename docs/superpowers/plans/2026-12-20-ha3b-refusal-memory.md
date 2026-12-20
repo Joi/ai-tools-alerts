@@ -59,7 +59,7 @@ Acceptance: `python3 -m pytest -q tests/test_refusal_memory_cli.py tests/test_un
 
 - [x] `CHANGELOG.md`: an `Unreleased` section: what was wrong (the five), what changed, the record's new key and what a downgrade does. No version bump: the release is ai-tools-alerts#189y's.
 - [x] `spec/wire.md`, "A relay-bot level-only lowering": after "A lowering the check refuses does not apply", one paragraph: the refusal is remembered with the level of support read and the time of the read; no cached answer applies a lowering below that level; it comes down only on a result read later; the 72 hours start in the run that ends it.
-- [ ] A comment on ai-tools-alerts#189y: this change adds a key to `unverified.json` on members' machines (no migration step; a downgrade restarts the record); no poster, mirror or wire change; nothing to install on the poster host for it; Part 2 follows under ai-tools-alerts#z3bp and the release should carry both.
+- [x] A comment on ai-tools-alerts#189y: this change adds a key to `unverified.json` on members' machines (no migration step; a downgrade restarts the record); no poster, mirror or wire change; nothing to install on the poster host for it; Part 2 follows under ai-tools-alerts#z3bp and the release should carry both.
 
 ## Whole-result verification
 
