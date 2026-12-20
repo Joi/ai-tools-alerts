@@ -278,7 +278,7 @@ When the CLI cannot vouch that the alerts are complete and current (the last pul
 AITOOLS-ALERT: alerts may be stale or unverified (no fresh signed checkpoint, or the last pull failed); run aitools-alerts check
 ```
 
-When an advisory in the catalog (below) matches your machine and the hook has not said so before, it adds a third line, once for that entry. It is a note and not an alert:
+From the release after v0.8.7, when an advisory in the catalog (below) matches your machine and the hook has not said so before, it adds a third line, once for that entry. It is a note and not an alert:
 
 ```
 AITOOLS-NOTE: an advisory in the catalog matches this machine (not urgent); run aitools-alerts check
@@ -317,6 +317,8 @@ nothing was executed
 The desktop notification (or message) carries the level and title, the affected product and version, the action and the primary source.
 
 ### Catalog advisories
+
+The pinned release, v0.8.7, does not read the catalog: this section and the hook's `AITOOLS-NOTE` line describe the release after it.
 
 The service posts an alert for few advisories: a high or critical one for a product of the alert channels. Every other advisory in its scope is in a catalog, which the mirror serves as `catalog.json`. `pull` and `run` read it after the alerts, and `check` and `run` list each entry that matches this machine and that no alert covers, under one heading:
 
