@@ -453,3 +453,62 @@ def test_a_reading_too_large_for_a_claim_posts_no_root_from_the_pass(env):
             *(("npm", f"some-other-package-number-{n:03d}", "< 1.0.0", "1.0.0") for n in range(40))]
     env.api.put(G, ghsa_json(G, packages=many))
     quiet(env, before)
+
+
+# ---------------------------------------------------------------- ai-tools-alerts#92pz: a CVE-first notice
+
+CVE, R = "CVE-2026-0001", "anthropics/claude-code"
+
+
+def listed_cve(env):
+    """The live case's shape: a notice whose first id is a CVE and whose page is the
+    vendor's GHSA, which the database lacks; listed and forgotten."""
+    env.api.put(G, 404)
+    return listed(env, note(fid=CVE))
+
+
+def test_a_listed_cve_first_notice_is_raised_from_the_vendors_entry_that_names_the_cve(env):
+    from advisories import repo_json
+    from test_advisory_recompute import member_cve
+    listed_cve(env)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    (root,) = feed(run(env, LATER))
+    assert (root.id, root.level, list(root.aliases)) == (CVE, "high", [G])
+    (e,) = env.ledger()[0]
+    assert e["level"] == "high" and e["floor"] == "notice"
+    said = __import__("aitools_alerts.wire", fromlist=["wire"]).claim_of({"tags": [["claim", e["claim"]]]})
+    assert (said["id"], said["level"], said["fields"]["repository"]) == (G, "high", R)
+    assert member_cve(env, e)["result"] == "confirmed"
+    assert inventory(env)["known"][f"Claude Code|{CVE.lower()}"]["level"] == "high"
+    assert run(env, LATER + HOUR).calls == []
+
+
+@pytest.mark.parametrize("case", ["another cve", "no cve", "no entry", "the database holds the alias"])
+def test_a_listed_cve_first_notice_is_left_without_the_vendors_tie(env, case):
+    """An entry that names another CVE or none ties nothing; and a database entry for the
+    alias is outside this pass, as it was before."""
+    from advisories import repo_json
+    before = listed_cve(env)
+    if case == "the database holds the alias":
+        env.api.put(G, ghsa_json(G, cve=CVE))
+    elif case != "no entry":
+        env.api.put_repo(R, G, repo_json(G, R, cve="CVE-2026-0002" if case == "another cve" else None))
+    quiet(env, before)
+
+
+def test_a_listed_cve_first_notice_with_two_eligible_aliases_is_left_and_asks_nothing(env):
+    """``_listed``: with two GHSA aliases a member's check asks a repository for, the pass
+    takes neither: the notice is not selected, so no request is made for it."""
+    from types import SimpleNamespace
+    from aitools_alerts.poster import catalog, main
+    g2 = "GHSA-2222-2222-2222"
+    asked = []
+    me = SimpleNamespace(_repos=lambda name: asked.append(name) or (R,), now=LATER, _free=lambda scope, ids: True)
+
+    def pick(aliases):
+        adv = {"id": CVE, "aliases": aliases, "level": "notice", "products": [{"name": "Claude Code"}],
+               "posted_at": T0, "expires_at": None}
+        return main.Run._listed(me, catalog.key("Claude Code", CVE), adv, T0, T0, 90 * 86400)
+    assert pick([G, g2]) is None and pick([]) is None and asked == ["Claude Code"] * 2
+    got = pick([G])
+    assert got is not None and got[2] == G  # the control: one alias is taken, and is the id asked for

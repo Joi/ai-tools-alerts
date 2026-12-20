@@ -5,7 +5,8 @@ Three endpoints and no other URL, all fixed in ``aitools_alerts.verify``:
 the first answered 404 for, the vendor's own advisory at
 ``api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>`` (ai-tools-alerts#m50q,
 as the member's check since 19tb; the repository is the scope file's, never text of an
-event or a page). The request, the limits and the field builders are the member's own
+event or a page; ai-tools-alerts#92pz: also for a GHSA alias of a CVE first id, which the
+entry ties itself to by naming that CVE, ``tied``). The request, the limits and the field builders are the member's own
 (``verify``), so the poster and a member's check build the same reading from one response.
 
 ``Reader.read`` gives a ``Read`` or None. None is ``unknown``: the id is not one a
@@ -48,12 +49,17 @@ class Read:
     """One good read of one id. ``fields``: the reading. ``support``: per scope product
     ``[level, lowers, stop_using]`` (``verify._record``). ``lowers``: the reading's own
     authority, about a product it does not name and about which ids are one advisory.
-    ``names``: the lookup ids the response names, in ``verify.norm_id``'s form."""
+    ``names``: the lookup ids the response names, in ``verify.norm_id``'s form.
+    ``vendor`` (ai-tools-alerts#92pz): None for the database's entry; for a vendor's
+    repository entry, the CVE ids it states for itself (``verify._repo_names``). They tie
+    the entry to a CVE first id (``tied``) and are no ``names``: nothing is read on from
+    them, and no thread takes an id from them."""
     source: str
     fields: dict
     support: dict
     lowers: bool
     names: tuple
+    vendor: tuple | None = None
 
 
 def advisory_id(i) -> str | None:
@@ -149,8 +155,9 @@ class Reader:
         tried again in it). Never raises.
 
         ``repos`` (m50q): the repositories ``spec/scope.json`` lists as an advisory location
-        of the product the id is read for (``Ruleset.repositories``), given only for the
-        first id of a post. When the database answered 404 for a GHSA id, each is asked
+        of the product the id is read for (``Ruleset.repositories``), given only for the ids
+        a member's check asks a repository for (``verify.repo_asks``: the first id of a
+        post and, 92pz, the GHSA aliases of a CVE first id). When the database answered 404 for a GHSA id, each is asked
         for its own entry, in order, and the first good read is the answer
         (``verify._Run.vendor``). With more than ``verify.MAX_REPOS`` none is asked."""
         i = advisory_id(lookup_id)
@@ -177,8 +184,8 @@ class Reader:
 
     def absent(self, lookup_id) -> bool:
         """Whether the database answered 404 for the id in this run (m50q): a ``Read`` of
-        it is then a vendor's repository entry, which a member's check reads for the
-        first id of a post and for no other."""
+        it is then a vendor's repository entry, which a member's check reads only for the
+        ids of ``verify.repo_asks``."""
         return lookup_id in self._absent
 
     def _timed(self, lane: str, i: str, ask):
@@ -198,7 +205,8 @@ class Reader:
 
     def _get(self, i: str, timeout: float, repo: str | None = None) -> Read | None:
         """The database's entry for ``i``, or (m50q) ``repo``'s own. A repository entry
-        names no other id and has no say about a product whose repository it is not."""
+        names no other id and has no say about a product whose repository it is not; the
+        CVE ids it states for itself are its ``vendor`` (92pz)."""
         source = ruleset.source_of(i)
         try:
             url = verify.url_of(i) if repo is None else verify.repo_url(i, repo)
@@ -208,12 +216,14 @@ class Reader:
             if type(status) is not int or status != 200 or type(body) is not bytes or len(body) > verify.LIMITS[source]:
                 return None
             if repo is not None:
-                fields, named = verify._repo_reading(verify._strict(body), i, repo), []
+                obj = verify._strict(body)
+                fields, named = verify._repo_reading(obj, i, repo), []
+                own = tuple(sorted({verify.norm_id(n) for n in verify._repo_names(obj)}))
             else:
                 fields, named = (verify._ghsa_reading if source == "ghsa" else verify._osv_reading)(verify._strict(body), i)
             rec = verify._record(self._rs or ruleset.load(), source, [fields], named, None, 0)
             return Read(source=source, fields=fields, support=rec["support"], lowers=rec["lowers"],
-                        names=tuple(rec["names"]))
+                        names=tuple(rec["names"]), vendor=own if repo is not None else None)
         except Exception:  # noqa: BLE001 - nothing of the failure is kept or shown: its text may quote the response
             return None
 
@@ -242,20 +252,42 @@ def chosen(first, aliases, read) -> tuple[list, bool]:
     return ids[:verify.MAX_ALIASES], len(ids) <= verify.MAX_ALIASES
 
 
+def names_first(first, i, read) -> bool:
+    """92pz: whether the read of ``i`` is a vendor's own repository entry that names the
+    CVE ``first``. Such an id is this thread's advisory whether or not the entry counts in
+    this run (``tied`` holds it back while another alias has no record): it is no member
+    of another advisory to be released (``recompute.loose``)."""
+    r = read(i) if isinstance(i, str) and isinstance(first, str) and ruleset.source_of(first) == "kev" else None
+    return r is not None and r.vendor is not None and first in r.vendor
+
+
 def tied(first, i, read, aliases=()) -> bool:
     """Whether a member's check would count id ``i`` for a thread whose first id is
     ``first`` (``verify._Run.thread``). ``i`` is the first id itself, an advisory id; or
     it is one of the ids that check reads (``chosen``) and the source ties it: for a
-    CVE first id, ``i``'s own response may lower and names that CVE; for a GHSA or MAL
-    first id, being named by the first id's response is the tie. The bot's word that
-    two ids are one advisory counts for nothing."""
+    CVE first id, ``i``'s own response names that CVE and may lower, or (92pz) is the
+    vendor's own repository entry, which ``read`` gives only for an id of
+    ``verify.repo_asks`` and from a repository of the thread's product, and which counts
+    only while every other alias read has a record; for a GHSA or
+    MAL first id, being named by the first id's response is the tie. The bot's word
+    that two ids are one advisory counts for nothing."""
     if not isinstance(first, str) or not isinstance(i, str):
         return False
     if i == first:
         return advisory_id(first) is not None
-    if i not in chosen(first, aliases, read)[0]:
+    ids = chosen(first, aliases, read)[0]
+    if i not in ids:
         return False
     if ruleset.source_of(first) == "kev":
         r = read(i)
-        return r is not None and r.lowers and first in r.names
+        if r is None or r.vendor is None:
+            return r is not None and first in r.names and r.lowers
+
+        def stands(a) -> bool:
+            o = read(a)
+            return o is not None and (o.vendor is None or first in o.vendor)
+        # 92pz: the vendor's entry counts only while every other alias read has a record in
+        # this run. A member's check that once tied such an alias holds its read incomplete
+        # without one (nx25) and would report this thread unread, not confirmed.
+        return first in r.vendor and all(stands(a) for a in ids if a != i)
     return True

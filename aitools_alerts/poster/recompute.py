@@ -304,8 +304,24 @@ def published_aliases(entry) -> list:
     return [x for x in (lookup_id(a) for a in entry.advisory.get("aliases") or ()) if x is not None]
 
 
+def unpublished(entry, more=()) -> list:
+    """92pz: the advisory ids the thread holds and has not published (learned by a run
+    that posted nothing, 8ke5), and those of ``more`` (a candidate's ids), as lookups
+    write them. The thread's next post lists them, and a member's check reads them from
+    then on, so a level rated on the published aliases is not the level that post shows.
+    A vendor's entry beside a CVE first id therefore raises nothing while there is one
+    (``judge``, ``raised``, ``Run._tied``). It still confirms the level already published:
+    the published block is what a member reads until a post changes it."""
+    first, seen = lookup_id(entry.advisory.get("id")), published_aliases(entry)
+    out = []
+    for x in map(lookup_id, [*(getattr(entry, "aliases", None) or ()), *more]):
+        if x is not None and x != first and x not in seen and x not in out and sources.advisory_id(x) is not None:
+            out.append(x)
+    return out
+
+
 def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None = None,
-            skip=frozenset()) -> tuple[str, bool, set, set, bool]:
+            skip=frozenset(), marks: set | None = None) -> tuple[str, bool, set, set, bool]:
     """(found, known, listed, gone, stop): the level the thread's sources state for its
     product by their fields (``ruleset.NONE`` when none does); whether every source
     was read whole; the CVEs the copy lists as this product, and those it does not
@@ -328,6 +344,11 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
     anything about this thread); a response whose class for this product cannot
     lower (3qyq: its support, a notice at most, is not counted); a first response
     that names more ids than a member reads.
+
+    ``marks``, when given, receives ``"vendor"`` when a reading counted is a vendor's
+    repository entry tied to a CVE first id (92pz). It is support: it raises and holds a
+    level. ``judge`` starts no wait for a lower level or a withdrawal on a thread that
+    has one, as a member's check confirms no lowering by one.
 
     ``counted``, when given, receives each reading counted, as ``(source, fields)``:
     an advisory response that was read, is tied and may lower, whatever it supports
@@ -373,6 +394,8 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
             else:
                 counted.append((r.source, r.fields))
                 named = named or bool(owns)
+                if first_kev and r.vendor is not None and marks is not None:
+                    marks.add("vendor")
                 for own in owns:
                     if own[0] != ruleset.NONE:
                         if rs.rank(own[0]) > rs.rank(found):
@@ -473,8 +496,11 @@ def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
     in flight, which is not judged). Of a withdrawn thread (kk2q) it answers for a
     level a read supports and for the floor, not for the return to notice, which rests
     on ``judge``'s own account of what was read whole."""
-    found, known, _, _, stop = support(entry, scope, copy, rs, read)
-    found = held(entry, scope, found, rs, stop, infer=not known)
+    marks: set = set()
+    found, known, _, _, stop = support(entry, scope, copy, rs, read, marks=marks)
+    found = held(entry, scope, found, rs, stop, infer=not known and "vendor" not in marks)
+    if "vendor" in marks and unpublished(entry):
+        return None  # 92pz: the raise would list ids this rating did not read (``unpublished``)
     if entry.gone:
         return leaving(entry, found, False, (), rs, scope)
     return found if _rises(entry, found, rs) else None
@@ -503,7 +529,8 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     the other it starts over. A thread the ledger marks withdrawn is never due; it
     is raised or stays (``leaving``)."""
     counted: list = []
-    found, known, listed, gone, stop = support(entry, scope, copy, rs, read, counted)
+    marks: set = set()
+    found, known, listed, gone, stop = support(entry, scope, copy, rs, read, counted, marks=marks)
     root, dwell = entry.root_event_id, st["dwell"]
     ever = set(st["exploited"].get(root, ()))
     if listed - ever:
@@ -515,14 +542,22 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if info is not None:
         info.update(known=known, listed=listed, readings=counted)
     off = found == ruleset.NONE and not listed and withdrawal(counted)  # before ``held``: what the sources state
-    found = held(entry, scope, found, rs, stop, infer=not known)
+    # 92pz: a vendor's entry that was read says itself whether stop_using completes the
+    # level. Nothing is inferred from the published action beside it, though another id
+    # went unread: a member's check of the same entry infers nothing either.
+    found = held(entry, scope, found, rs, stop, infer=not known and "vendor" not in marks)
+    if info is not None and "vendor" in marks and rs.rank(found) < rs.rank(entry.level):
+        # 92pz: no wait lowers this thread (below), so what its readings no longer support
+        # as the thread can carry it must not be renewed either: it steps down unconfirmed.
+        info["readings"] = []
+    wait = "vendor" in marks and bool(unpublished(entry))  # 92pz: no raise would show what was rated
     if entry.gone:
         dwell.pop(root, None)
-        level = leaving(entry, found, known, counted, rs, scope)
+        level = None if wait else leaving(entry, found, known, counted, rs, scope)
         return ("raise", level) if level is not None else None
     if _rises(entry, found, rs):
         dwell.pop(root, None)
-        return "raise", found
+        return None if wait else ("raise", found)
     seen = set(st["listed"].get(root, ()))
     if known and listed - seen:
         st["listed"][root] = sorted(seen | listed)
@@ -537,10 +572,12 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if below_widest(entry):
         dwell.pop(root, None)  # aqcf: a second lowering would show the widest level on readers
         return None
-    if not known or (kev and gone - seen):
+    if not known or (kev and gone - seen) or "vendor" in marks:
         # Unknown, or gone from the catalog without this state ever having seen it there
         # (absence proves nothing yet): nothing moves. A wait already running keeps its
         # time and takes none for the stretch up to the next complete read.
+        # 92pz: nor on a thread whose reading counted is a vendor's entry tied to a CVE
+        # first id. It is support only: a member's check confirms no lowering by one.
         pause(st, root)
         return None
     version = copy.version if copy is not None and copy.complete else None
@@ -590,9 +627,12 @@ def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:
     read = read or (lambda i: None)
     aliases = published_aliases(entry)
     ids = ids - released(entry)
-    members = [i for i in sorted(ids) if ruleset.source_of(i) != "kev" and i != first
-               and not sources.tied(first, i, read, aliases)]
     picked = sources.chosen(first, aliases, read)[0]
+    # 92pz: only an id a member's check reads is asked whether its entry names the first id
+    # (no request is made here for any other, so the turn below still reaches every member).
+    members = [i for i in sorted(ids) if ruleset.source_of(i) != "kev" and i != first
+               and not sources.tied(first, i, read, aliases)
+               and not (i in picked and sources.names_first(first, i, read))]
     cves = {i for i in ids if ruleset.source_of(i) == "kev" and i not in picked} \
         if ruleset.source_of(first) != "kev" else set()
     k = turn % len(members) if members else 0

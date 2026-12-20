@@ -335,3 +335,23 @@ def test_a_repository_request_spends_the_lanes_share():
     assert got == [None] * len(ids) and len(api.calls) == sources.LANE_READS  # two requests an id
     assert reader.unread == set(ids[sources.LANE_READS // 2:])
     assert reader.read(ids[-1], "rest", (R,)) is None and ids[-1] not in reader.unread  # another lane still asks
+
+
+# --- ai-tools-alerts#92pz: the entry beside a CVE first id ------------------------------------------
+
+def test_a_vendors_entry_ties_an_alias_to_the_cve_it_names_and_to_no_other():
+    api = Api()
+    api.put_repo(R, G, repo_json(G, R, cve=CVE, identifiers=[{"type": "CVE", "value": "CVE-2026-0002"}, {"value": G2}, 7]))
+    reader = sources.Reader(api)
+
+    def asked(i):
+        return reader.read(i, "rest", (R,))
+    r = asked(G)
+    assert r.vendor == (CVE, "CVE-2026-0002") and r.names == () and r.lowers is False  # no GHSA id is kept
+    assert sources.tied(CVE, G, asked, [G]) and sources.tied("CVE-2026-0002", G, asked, [G])
+    assert not sources.tied("CVE-2026-0003", G, asked, [G])
+    assert not sources.tied(CVE, G, asked, [])  # not an alias the thread publishes
+    assert not sources.tied(CVE, G, lambda i: reader.read(i, "rest"), [G])  # no repository passed: the database alone
+    assert sources.chosen(G, [CVE], asked) == ([], True)  # beside a GHSA first id nothing is read on from it
+    db = sources.Reader(Api(**{G: ghsa_json(G, cve=CVE)})).read(G, "rest", (R,))
+    assert db.vendor is None and CVE in db.names

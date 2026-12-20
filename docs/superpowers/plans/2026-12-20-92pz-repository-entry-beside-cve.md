@@ -105,7 +105,7 @@ Verify: `python3 -m pytest tests/poster/test_renotice.py -q`. Acceptance: criter
 ## Chunk D: documents
 
 - [ ] D1 `README.md`: the paragraph on the fourth address and the sentence "never from a vendor's repository".
-- [ ] D2 `CHANGELOG.md`, under Unreleased: what was wrong, what changes, what does not, the rollback (0.8.7).
+- [ ] D2 `CHANGELOG.md`, under Unreleased: what was wrong, what changes, what does not, the rollback (0.8.8, released while this was in work).
 - [ ] D3 Module docstrings of `verify.py` and `poster/sources.py` where they state the old rule.
 - [ ] D4 A comment on ai-tools-alerts#e7a3: what the release session must do and check.
 
@@ -116,7 +116,7 @@ independent review of `origin/main...HEAD`, and the pull request.
 
 ## Rollback
 
-Revert the merge commit; or install 0.8.7. No state, wire or ruleset change to undo.
+Revert the merge commit; or install 0.8.8. No state, wire or ruleset change to undo.
 
 ## Review dispositions (plan review, fresheyes, gpt-6.2-sol high, snapshot 7e7bbbb)
 

@@ -17,6 +17,21 @@ What changed.
 
 What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
 
+The poster counts a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#92pz, item 2; the member's half is the entry above). Install the poster and the CLI together: a member's check older than the entry above shows a raise that rests on such an entry as "not verified from this machine". No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.8.
+
+What was wrong. Since ai-tools-alerts#m50q the poster reads a vendor's repository entry for an advisory GitHub's database lacks when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not, so Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
+
+What changed.
+
+- For a CVE first id the poster asks the product's repositories for each GHSA alias the database answers 404 for, under the rule a member's check uses (`verify.repo_asks`), and counts the entry only when it names the CVE.
+- The entry counts only while every other alias the poster reads for the alert has a record in the same run. A member's check that once tied such an alias reports the alert unread without one, so the poster raises nothing then. And it raises nothing while the alert holds an advisory id it has not published, or a candidate brings one: the raise would list that id, and a member reads it from that post on. The entry still confirms the level already published.
+- Beside a vendor's entry that was read, nothing is inferred from a published stop_using action: when the entry comes to state a patched version, the critical that stop_using completed is no longer renewed, whatever else went unread.
+- Support only. The reading counts for the level and its claim. The poster starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
+- The pass that rates a listed notice again (ai-tools-alerts#ark8) takes a notice that leads with a CVE and has one such alias, from the vendor's entry that names the CVE.
+- Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, or whose fields give no more than a notice, ends no retry: the candidate is asked again for the database's answer for seven days, as before.
+
+What does not change. An alias the database holds is read from the database alone. Hermes CVE-2026-153026 is read by the listed-notice pass in its turn; whether it posts depends on its age at first sight (ai-tools-alerts#0dvh), as for any notice.
+
 ## 0.8.8 — 2026-12-20
 
 Two changes, released together: the poster rates a notice a digest has listed again from its source's fields (ai-tools-alerts#ark8), and the CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). Install the poster for the first and the CLI for the second; the mirror exporter differs from 0.8.7 only in the release its page names. No wire format, schema version, ruleset, manifest or ledger change. A rollback is installing 0.8.7, which ignores the two new files on members' machines and the two new maps in the poster's catalog inventory.
