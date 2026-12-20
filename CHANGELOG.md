@@ -1,10 +1,8 @@
 # Changelog
 
-## 0.8.7 — 2026-12-20
+## Unreleased
 
-Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
-
-A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.6.
+A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.7.
 
 What was wrong. A notice leaves the poster's held list when a digest lists it, and admission asks again for a missing advisory reading for seven days only. After that nothing read the source again unless the collector sent the finding again, so a notice whose source came to state more stayed a notice. Hermes GHSA-8hwc-9vw4-p6q9 was admitted while GitHub's database answered 404 and was reviewed on day 8 (CWE-78, CWE-862: high by the rules).
 
@@ -12,10 +10,14 @@ What changed.
 
 - Each run with the catalog lane on reads the first id of at most two listed notices, from the database and, where it has no entry, the vendor's repository (ai-tools-alerts#m50q), in a fourth share of ten requests (`notice`), so admission and the recompute lose none. When the fields give the product more than notice, the vendor's page is read (two pages a notice, apart from the run's 40) and a root is posted at the level the fields give, with its claim. The catalog then posts the block at that level under the same key.
 - Which notices: one a digest marker names, GHSA first id, a product that can post to the channel, at most seven days old when first seen (ai-tools-alerts#0dvh), past its first six hours and inside its 90 days, with no thread, no unsent work and no candidate of the run under any of its ids, and holding one advisory only.
-- The inventory (`<ledger>.catalog-known.json`) keeps `seen`, the first sight of each notice, and `published`, the earliest publication date it was given for the key. A later block or sighting moves neither, so a notice judged old stays old. 0.8.6 ignores both maps and writes the file without them.
+- The inventory (`<ledger>.catalog-known.json`) keeps `seen`, the first sight of each notice, and `published`, the earliest publication date it was given for the key. A later block or sighting moves neither, so a notice judged old stays old. 0.8.7 ignores both maps and writes the file without them.
 - The eligible notices are read two a run, in a fixed order that moves on one place an hour.
 
 What does not change. The page's prose sets no level in this pass, and nothing but a journaled root is written to the state. A read that fails, a 404 with no repository entry, a page that does not parse: the notice stays, and is read again when its turn comes. Cursor GHSA-9c7f-cw7v-hw39 stays a notice (eleven days old at first sight), and so does Hermes CVE-2026-153026 (a CVE first id, ai-tools-alerts#92pz). A notice composed more than a week after its publication and listed before this release counts as old, since its first sight is not on record. A notice that lists several advisories of one fix is not raised.
+
+## 0.8.7 — 2026-12-20
+
+Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
 
 The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.6.
 

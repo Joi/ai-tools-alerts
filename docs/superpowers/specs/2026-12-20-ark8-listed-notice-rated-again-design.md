@@ -89,8 +89,8 @@ The file is replaced whole by `inputs.write_json` (a rename), so a read without 
 one pass's inventory or the next's. `catalog.py`'s contract (no catalog file read or written under the
 ledger lock) stands, and a test asserts the read is made with the ledger lock free.
 
-Rollback: 0.8.6 reads `known`, `at` and `gone` and writes the file without `seen`. The state file's
-shape is unchanged (a held entry with a new key would be refused by 0.8.6's `_held_ok`).
+Rollback: 0.8.7 reads `known`, `at` and `gone` and writes the file without `seen`. The state file's
+shape is unchanged (a held entry with a new key would be refused by 0.8.7's `_held_ok`).
 
 ### B. The pass (`Run.renotice`, `poster/main.py`; a lane in `poster/sources.py`)
 
@@ -229,7 +229,7 @@ The two designs above. Also:
 - **Read every eligible notice each run.** Rejected: unauthenticated requests are 60 an hour for the
   address.
 - **Take pages from the run's 40.** Rejected: admission could use them all every run.
-- **Keep first sight in the held entry.** Rejected: 0.8.6 refuses a state file whose held entry has a key
+- **Keep first sight in the held entry.** Rejected: 0.8.7 refuses a state file whose held entry has a key
   it does not know.
 
 ## Blast radius and rollback
@@ -247,7 +247,7 @@ The two designs above. Also:
 - A root the pass posts is an ordinary thread: renewed, recomputed, lowered by ny5g's rules.
 - `admit` and `plan_new` are refactored without a change of behaviour; the existing tests cover them.
 - No wire format, schema, manifest, ledger or state-file change. The inventory file gains an optional map.
-- Rollback: install 0.8.6. Roots already posted stay.
+- Rollback: install 0.8.7. Roots already posted stay.
 - Release: nothing beyond the tag and the installs. A comment on ai-tools-alerts#r5jw says that the first
   hourly runs after the install rate the listed notices again, and that Hermes GHSA-8hwc-9vw4-p6q9 is
   expected to post at high.

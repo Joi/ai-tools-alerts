@@ -1,6 +1,6 @@
 # Run: ark8-listed-notice-rated-again
 Instruction: Read TASK-ai-tools-alerts#ark8.md in this worktree root, then run `kata show ai-tools-alerts#ark8` and follow the brief and the dispatch rules pasted after this sentence. (The dispatch rules: run as /do-it with the starting rung floored at medium; one independent whole-branch review; `scripts/test-gate.sh`; a pull request merged with the no-reply author; no rollout.)
-Stage: verifying
+Stage: done
 Rung: medium (start-floor medium: FC=2 and constraint-lens, BR1 REV1 NOV1 INT1 FC2 = 6; the dispatch floors it at medium too)
 Lens: "Nothing you build may wait for a person to act"; "nothing changes when the fields are unreadable while the page's prose says more, for a notice old at first sight, for a notice whose digest marker has left the state, and for a notice a thread already carries"; "No rollout"; "Stay inside this issue"
 Last reviewed: spec 4f54f36e6bb871f4c24bed7ddac5fc58e904c15d
@@ -37,3 +37,4 @@ code passes: 1 · elapsed: 14 min (fresheyes, gpt-6.2-sol high, verdict FAILED, 
 - Skip-temptation: none.
 - Code review dispositions: six findings taken as BLOCKER, all fixed with tests (the list is at the end of the plan). The fixes change behaviour and would earn a delta pass at heavy; none ran, because the brief limits the run to three review rounds (spec, plan, code). The rung would climb to heavy on this evidence; the limit is the brief's and is named in the issue's comment.
 - Main was merged before the review (CHANGELOG conflict: both Unreleased entries kept; the rollback version is 0.8.6).
+- Gate (`scripts/test-gate.sh`): 4434 passed before the merge of main; 4470 on the reviewed head 8a696444; 4474 on the fixed head 8d564803; 4607 on 5fb3cdea, after main brought 8nb4 and z3bp. Main then moved once more by the 0.8.7 release (the version in two files and the changelog); after that merge the changelog entry was moved back under Unreleased, the rollback version set to 0.8.7, and the poster's catalog, renotice and version tests and the public scan were run, not the whole gate.
