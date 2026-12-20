@@ -466,7 +466,7 @@ def test_a_catalog_event_changes_no_checkpoint(mirror):
     assert (after["content"], after["created_at"], after["tags"]) == (before["content"], before["created_at"], before["tags"])
 
 
-@pytest.mark.parametrize("tag", ("v0.1.4", "v0.1.7", "v0.8.5"))
+@pytest.mark.parametrize("tag", ("v0.1.4", "v0.1.7", "v0.8.5", "v0.8.6"))
 def test_a_released_reader_is_untouched_by_the_served_catalog_and_by_the_store(tmp_path, tag):
     """A released reader pulls a mirror that serves catalog.json, with the catalog's
     store and lock file in its state directory (what a downgrade leaves), and shows

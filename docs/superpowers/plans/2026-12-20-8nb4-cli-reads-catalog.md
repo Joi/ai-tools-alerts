@@ -66,7 +66,7 @@ Merge `origin/main`; one independent review of `git diff origin/main...HEAD` bes
 
 ## Rollback
 
-Revert the merge commit. A member returns by installing 0.8.5; that reader ignores `catalog.json` and `.catalog.lock` in the state directory, and the earlier hook ignores `catalog_unseen`.
+Revert the merge commit. A member returns by installing 0.8.6; that reader ignores `catalog.json` and `.catalog.lock` in the state directory, and the earlier hook ignores `catalog_unseen`.
 
 ## Plan review (fresheyes, gpt-6.2-sol, high, snapshot 0d15116, run 20261220-165513-5c6879): dispositions
 
@@ -81,4 +81,4 @@ Revert the merge commit. A member returns by installing 0.8.5; that reader ignor
 9. SUBSTANTIVE, bad events could spend the budget on every fetch: fixed. Every check but the signature comes first; a failed signature is remembered by digest while served; a test reaches the good entry on the second fetch.
 10. SUBSTANTIVE, the mirror helper's checkpoint loops: they read the two alert files by name; a test shows a catalog event changes no checkpoint.
 11. SUBSTANTIVE, the size cap was per root: fixed. It is on the whole document, another root's record goes first; two tests.
-12. SUBSTANTIVE, released readers and lock isolation: a test runs v0.1.4, v0.1.7 and v0.8.5 against a mirror that serves the catalog with the store and lock in their state directory; the lock test holds each lock while the other side proceeds.
+12. SUBSTANTIVE, released readers and lock isolation: a test runs v0.1.4, v0.1.7, v0.8.5 and v0.8.6 against a mirror that serves the catalog with the store and lock in their state directory; the lock test holds each lock while the other side proceeds.

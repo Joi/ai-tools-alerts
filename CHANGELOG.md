@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.8.6 — 2026-12-20
+## Unreleased
 
-The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.5.
+The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.6.
 
 What was missing. The poster publishes every in-scope advisory to a catalog channel, which the mirror serves as `catalog.json` (ai-tools-alerts#q03f). No reader used it: a member running a catalog product, or a channel product affected by a notice, was told nothing unless the advisory also became an alert.
 
@@ -14,13 +14,15 @@ What changed.
 - The skills and `snippets/AGENTS.md` describe the two JSON keys and the rule: a catalog entry is notify only.
 - An alert thread for the same advisory and product governs: the entry is hidden, also after the thread was retracted or a correction dropped the alias or the product. Entries that share an id, directly or through another entry, are one advisory.
 
-What a reader trusts. A catalog event counts when its signature verifies, its key is a poster of the root-signed manifest, and it is a root bound to the catalog channel alone; the manifest's `retracted` list applies. No signed checkpoint lists catalog events (released readers refuse a checkpoint that names one), so the mirror can withhold an entry or serve an older file. The CLI keeps what it has accepted and merges each fetch into it, so an entry this machine holds is not replaced by an older one; a withheld entry leaves a member where 0.8.5 is.
+What a reader trusts. A catalog event counts when its signature verifies, its key is a poster of the root-signed manifest, and it is a root bound to the catalog channel alone; the manifest's `retracted` list applies. No signed checkpoint lists catalog events (released readers refuse a checkpoint that names one), so the mirror can withhold an entry or serve an older file. The CLI keeps what it has accepted and merges each fetch into it, so an entry this machine holds is not replaced by an older one; a withheld entry leaves a member where 0.8.6 is.
 
 What does not change. Nothing in the catalog path can delay or fail an alert: the fetch runs after every notification and correction of a run, not at all in a run that interrupts or whose pull failed, under its own lock (never waited for), with 10 seconds for the request and 5 seconds of signature checks. Any catalog failure prints one line on stderr and changes no exit code.
 
 For members: copy the hook, the skill and the snippet again to get the note and the rule; the CLI alone already lists the matches in `check`.
 
 Not in this release: a signed checkpoint for the catalog, and a source check for catalog-only matches.
+
+## 0.8.6 — 2026-12-20
 
 A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
 
