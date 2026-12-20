@@ -88,10 +88,12 @@ def test_sent_again_it_keeps_the_first_reply(mirror):
 @pytest.mark.parametrize("level, offered", [("critical", None), ("high", "high"), ("notice", "notice")])
 def test_a_level_reply_ends_it(mirror, level, offered):
     root = bot_root(mirror)
-    withdraw(mirror, root)
+    gone = withdraw(mirror, root)
     back = lower(mirror, root, level, AT + 10)
     t = thread(mirror)
-    assert (t.offered, t.offered_by) == (offered, back["id"] if offered else None)
+    # z3bp: a withdrawal is the bot's word for notice too, so a notice after it keeps the withdrawal's reply
+    by = {None: None, "high": back["id"], "notice": gone["id"]}[offered]
+    assert (t.offered, t.offered_by) == (offered, by)
     assert t.root_id == root["id"] and t.wide.level == "critical"  # the same thread, at its level or offered a lower one
 
 

@@ -13,7 +13,7 @@ When a later slice adds something signed to the feed, add it to ``feed`` here fi
 
 import json
 import subprocess
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -660,3 +660,24 @@ def test_a_thread_under_a_repository_path_key_shows_on_every_released_reader(tmp
         assert pull._RANK[theirs[at][SLASH][0]] >= pull._RANK[mine[at][SLASH][0]], theirs[at]
         assert theirs[at][SLASH][2] and mine[at][SLASH][2]  # the member with the tool installed is told
     assert mine[str(now)][SLASH][0] == "high"  # the lowering is an offer: nothing has checked it yet
+
+
+@pytest.mark.parametrize("tag", RELEASED + ID_READERS + ("v0.7.0", "v0.8.5", "v0.8.6"))
+def test_a_thread_lowered_twice_shows_no_lower_on_a_released_reader(tmp_path, tag):
+    """z3bp: a second, lower relay-bot lowering on the wire. At a first pull nothing has
+    stood, so this reader shows the root's level and no released reader shows less. What
+    this reader shows once a reply has stood is tested in tests/test_fallback.py; a released
+    reader's waits over successive checkpoints are not driven here."""
+    m, now = mirror_now()
+    t = now - 3600
+    prev = advisory(id=SLASH, aliases=[GHSA], level="critical", posted_by="relay-bot")
+    root = poster_event(m, schema.render_post(prev, "Body line."), t)
+    poster_event(m, compose.level_post(prev, "high"), t + 100, reply_to=root["id"])
+    poster_event(m, compose.level_post(replace(prev, level="high"), "notice"), t + 200, reply_to=root["id"])
+    (thread,) = pull.threads_from(m.events["feed.json"], m.man)
+    assert [level for level, _ in thread.lows] == ["notice", "high"]
+    mine, theirs = this_reader(m, now, tmp_path), released(tmp_path, tag, m, now)
+    for at in (str(now), str(now + MONTH)):
+        assert list(theirs[at]) == list(mine[at]) == [SLASH]
+        assert pull._RANK[theirs[at][SLASH][0]] >= pull._RANK[mine[at][SLASH][0]], theirs[at]
+    assert mine[str(now)][SLASH][0] == "critical"
