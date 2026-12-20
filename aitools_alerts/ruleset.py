@@ -36,7 +36,7 @@ __all__ = ["VERSION", "NONE", "RulesetError", "Support", "Ruleset", "Pin", "load
            "parse_claim", "parse_pin", "outdated", "check_claim", "source_of", "ordered",
            "cvss_metrics", "norm", "class_of", "index", "UNCONFIRMED_DAYS"]
 
-VERSION = 4  # the only ruleset version this reader evaluates (36r3: version 3's rules over a new scope file)
+VERSION = 5  # the only ruleset version this reader evaluates (m50q: four more weaknesses in the channel rows)
 # A check that could not confirm (confirmed_at unchanged, checked_at new) holds a level
 # no longer than this after the last confirmation. A constant until a ruleset version
 # carries it: a new key in spec/ruleset.json changes the digest the trust root pins.

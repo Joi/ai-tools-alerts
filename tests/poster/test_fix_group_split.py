@@ -429,3 +429,24 @@ def test_a_released_ids_candidate_keeps_only_a_kev_mark_of_its_own():
     assert main.Run._own_mark(stub, cand(G2)).exploited is False  # lent by the thread it left
     assert main.Run._own_mark(stub, cand(G2, (("kev", "{}"),))).exploited is True  # KEV's own word
     assert main.Run._own_mark(stub, cand(G)).exploited is True  # no released id: untouched
+
+
+def test_a_member_only_its_vendors_repository_has_is_posted_again(env):
+    """ai-tools-alerts#m50q: B is in no database, only in the vendor's repository. When A
+    is withdrawn, B is judged as the first id of the root it would get, which is read
+    from that repository: it leaves, posts at high, and a member's check confirms it."""
+    from advisories import repo_json
+    env.api.put(G, ghsa_json(G))
+    env.api.put(G2, 404)
+    env.api.put_repo("anthropics/claude-code", G2, repo_json(G2))
+    env.collector([finding(fid=i, severity="moderate") for i in (G, G2)])
+    run(env, 0)
+    (old,) = entries(env)
+    assert old["advisory"]["id"] == G and old["level"] == "high" and len(old["aliases"]) == 2
+    env.api.put(G, ghsa_json(G, withdrawn_at=WHEN))
+    assert sent(run(env, 1)) == []
+    (old,) = entries(env)
+    assert old["split"] == {"released": [G2], "kept": []}
+    assert len(roots(run(env, 2))) == 1
+    old, new = entries(env)
+    assert new["advisory"]["id"] == G2 and new["level"] == "high" and member(env, new)[KEY]["result"] == "confirmed"

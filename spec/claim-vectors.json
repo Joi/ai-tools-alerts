@@ -1,6 +1,6 @@
 {
  "description": "Test vectors for the claim a poster signs and a member's CLI checks offline (s6mt). A claim is {id, source, fields, ruleset, level, confirmed_at, checked_at}: id is the advisory id the source is looked up by and equals the fields' own id (a CVE id reads kev, a GHSA id ghsa, any other OSV id osv); fields is the reading, as spec/ruleset.json defines it; ruleset is the integer version of the ruleset that gave the level; level is critical, high, notice or none; confirmed_at and checked_at are integer Unix seconds, confirmed_at not after checked_at. The product is not in the claim: it is the product of the alert the claim is signed with. Canonical form: the JSON object with keys sorted by code point at every depth and no whitespace between tokens. Values are objects, lists, strings, integers of magnitude at most 2^53 - 1, true, false and null; there is no float. Every string, keys included, is printable ASCII (U+0020 to U+007E), so the bytes are ASCII and the only escapes are those of the quote and the backslash. A source value with any other character cannot be carried: that reading is malformed and makes no claim. Unicode is left out whole because which characters exist, and what they normalise to, differs between the Unicode versions two readers run. Lists whose order the source does not fix have one order: packages ascending by (ecosystem, name, range, first_patched) compared by code point with null as the empty string, each entry once; cwes ascending, each once, [] when none. 'claims': each vector's 'canonical' is the exact text of the canonical form of 'claim', 'sha256' its SHA-256, and the ruleset gives 'claim.level' for 'product'. 'levels': the level the ruleset gives 'product' for 'readings', each [source, fields]. Both test suites load this file: tests/test_ruleset.py and tests/poster/test_rules.py, which builds poster-kev and poster-ghsa-page through the poster's own code. 'actions' (9kgk) are vectors for Ruleset.action_level: the level a post may carry given its actions, each [verb, target, value], the fixed version the post states for the product, and the readings; a level above the ruleset's action_cap stands only with an upgrade of the product while that fixed version is stated, or stop_using it when a reading gives that level through a stop_using row.",
- "ruleset": 4,
+ "ruleset": 5,
  "claims": [
   {
    "name": "poster-kev",
@@ -12,13 +12,13 @@
      "cve_id": "CVE-2026-0001",
      "name": "Anthropic Claude Code"
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "critical",
     "confirmed_at": 1795000000,
     "checked_at": 1795000000
    },
-   "canonical": "{\"checked_at\":1795000000,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0001\",\"name\":\"Anthropic Claude Code\"},\"id\":\"CVE-2026-0001\",\"level\":\"critical\",\"ruleset\":4,\"source\":\"kev\"}",
-   "sha256": "9511de07d0ebd84995be00d85d1e92902004364b8e05f72b5bf642901b9a1ade"
+   "canonical": "{\"checked_at\":1795000000,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0001\",\"name\":\"Anthropic Claude Code\"},\"id\":\"CVE-2026-0001\",\"level\":\"critical\",\"ruleset\":5,\"source\":\"kev\"}",
+   "sha256": "6e6444b90718b3d8524fd5e21eb00cbdf6d0004c17042e9e18509febe761239d"
   },
   {
    "name": "poster-ghsa-page",
@@ -49,13 +49,13 @@
       }
      ]
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "notice",
     "confirmed_at": 1795000000,
     "checked_at": 1795000000
    },
-   "canonical": "{\"checked_at\":1795000000,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-aaaa-bbbb-cccc\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":\"1.9.5\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\"< 1.9.5\"},{\"ecosystem\":\"npm\",\"first_patched\":\"2.1.0\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\">= 2.0.0, < 2.1.0\"}],\"repository\":\"anthropics/claude-code\",\"severity\":\"high\",\"type\":null,\"withdrawn_at\":null},\"id\":\"GHSA-aaaa-bbbb-cccc\",\"level\":\"notice\",\"ruleset\":4,\"source\":\"ghsa\"}",
-   "sha256": "9723fc87f77af997fd41e8cd33695eb08191cb49925c596e5312ed50e741e56f"
+   "canonical": "{\"checked_at\":1795000000,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-aaaa-bbbb-cccc\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":\"1.9.5\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\"< 1.9.5\"},{\"ecosystem\":\"npm\",\"first_patched\":\"2.1.0\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\">= 2.0.0, < 2.1.0\"}],\"repository\":\"anthropics/claude-code\",\"severity\":\"high\",\"type\":null,\"withdrawn_at\":null},\"id\":\"GHSA-aaaa-bbbb-cccc\",\"level\":\"notice\",\"ruleset\":5,\"source\":\"ghsa\"}",
+   "sha256": "41b0e420403384145420f24a4d8ab24bc481c7e3f7f216784315212cfecef38d"
   },
   {
    "name": "ghsa-malware",
@@ -80,13 +80,13 @@
       }
      ]
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "critical",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-mmmm-2222-wwww\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":null,\"name\":\"@anthropic-ai/claude-code\",\"range\":\">= 0\"}],\"repository\":null,\"severity\":null,\"type\":\"malware\",\"withdrawn_at\":null},\"id\":\"GHSA-mmmm-2222-wwww\",\"level\":\"critical\",\"ruleset\":4,\"source\":\"ghsa\"}",
-   "sha256": "1195a1d87d108f34f4439e2a07859d5ba091717d027a03346ffe62cafc91c55d"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-mmmm-2222-wwww\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":null,\"name\":\"@anthropic-ai/claude-code\",\"range\":\">= 0\"}],\"repository\":null,\"severity\":null,\"type\":\"malware\",\"withdrawn_at\":null},\"id\":\"GHSA-mmmm-2222-wwww\",\"level\":\"critical\",\"ruleset\":5,\"source\":\"ghsa\"}",
+   "sha256": "2ae53a1d001a98c2219b11ffc2e26f5f9fd82e18c122ecb851bd764946bb24f9"
   },
   {
    "name": "osv-mal",
@@ -106,13 +106,13 @@
       }
      ]
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "high",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"osv_id\":\"MAL-2026-1234\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":null,\"name\":\"@anthropic-ai/claude-code\",\"range\":null}],\"withdrawn\":null},\"id\":\"MAL-2026-1234\",\"level\":\"high\",\"ruleset\":4,\"source\":\"osv\"}",
-   "sha256": "56f1e214808d9d42470d99f71ac9b70bd562ca401ab70dbdbd9c7df156dbdffe"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"osv_id\":\"MAL-2026-1234\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":null,\"name\":\"@anthropic-ai/claude-code\",\"range\":null}],\"withdrawn\":null},\"id\":\"MAL-2026-1234\",\"level\":\"high\",\"ruleset\":5,\"source\":\"osv\"}",
+   "sha256": "6036a51dd38c4b061c13461a30a0f72f707756078abc8a3a951fd81b60e6ec71"
   },
   {
    "name": "kev-out-of-scope-is-a-notice",
@@ -124,13 +124,13 @@
      "cve_id": "CVE-2026-0002",
      "name": "Linux Kernel"
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "notice",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0002\",\"name\":\"Linux Kernel\"},\"id\":\"CVE-2026-0002\",\"level\":\"notice\",\"ruleset\":4,\"source\":\"kev\"}",
-   "sha256": "ac620a4bf73d4a05596985bad265b12f26fd5092c1d8ec9ef4995f8f01eb48ec"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0002\",\"name\":\"Linux Kernel\"},\"id\":\"CVE-2026-0002\",\"level\":\"notice\",\"ruleset\":5,\"source\":\"kev\"}",
+   "sha256": "7b0f446a37a0fb6b5e2df309b28bbd771f4e4863a9932d5cdb7a54c321022553"
   },
   {
    "name": "ghsa-escapes-unbound",
@@ -155,13 +155,13 @@
       }
      ]
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "none",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-xxxx-3333-yyyy\",\"packages\":[{\"ecosystem\":\"\",\"first_patched\":\"3\",\"name\":\"A \\\"quoted\\\" tool \\\\ path/name\",\"range\":\"< 3\"}],\"repository\":null,\"severity\":\"critical\",\"type\":\"reviewed\",\"withdrawn_at\":null},\"id\":\"GHSA-xxxx-3333-yyyy\",\"level\":\"none\",\"ruleset\":4,\"source\":\"ghsa\"}",
-   "sha256": "86fab7a4bf4787c982392f68cf45739cd5a281e5a2c7da957e99bf7b40ea940c"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-xxxx-3333-yyyy\",\"packages\":[{\"ecosystem\":\"\",\"first_patched\":\"3\",\"name\":\"A \\\"quoted\\\" tool \\\\ path/name\",\"range\":\"< 3\"}],\"repository\":null,\"severity\":\"critical\",\"type\":\"reviewed\",\"withdrawn_at\":null},\"id\":\"GHSA-xxxx-3333-yyyy\",\"level\":\"none\",\"ruleset\":5,\"source\":\"ghsa\"}",
+   "sha256": "bb85a3332b4865a7d5568a0065585fa8ea4aa8bab89711b4cbada05280af2b97"
   },
   {
    "name": "ghsa-withdrawn",
@@ -186,13 +186,13 @@
       }
      ]
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "none",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-aaaa-bbbb-cccc\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":\"2.1.0\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\"< 2.1.0\"}],\"repository\":null,\"severity\":null,\"type\":\"malware\",\"withdrawn_at\":\"2026-11-20T00:00:00Z\"},\"id\":\"GHSA-aaaa-bbbb-cccc\",\"level\":\"none\",\"ruleset\":4,\"source\":\"ghsa\"}",
-   "sha256": "1c3845764016092b0f429088c4b3ed71bc28cdb2bab7b114f61e35f6f433c745"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cvss_vector\":null,\"cwes\":[],\"ghsa_id\":\"GHSA-aaaa-bbbb-cccc\",\"packages\":[{\"ecosystem\":\"npm\",\"first_patched\":\"2.1.0\",\"name\":\"@anthropic-ai/claude-code\",\"range\":\"< 2.1.0\"}],\"repository\":null,\"severity\":null,\"type\":\"malware\",\"withdrawn_at\":\"2026-11-20T00:00:00Z\"},\"id\":\"GHSA-aaaa-bbbb-cccc\",\"level\":\"none\",\"ruleset\":5,\"source\":\"ghsa\"}",
+   "sha256": "b36d8188d341658b0e85165a348f299171972df72abede2e6780d1c7a30c4195"
   },
   {
    "name": "kev-not-listed",
@@ -204,13 +204,13 @@
      "cve_id": "CVE-2026-0001",
      "name": null
     },
-    "ruleset": 4,
+    "ruleset": 5,
     "level": "none",
     "confirmed_at": 1795000000,
     "checked_at": 1795003600
    },
-   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0001\",\"name\":null},\"id\":\"CVE-2026-0001\",\"level\":\"none\",\"ruleset\":4,\"source\":\"kev\"}",
-   "sha256": "89f4c5f31d4a4d7ef8e5f0274decd6cc8f254cf7599676d069c183abe30f6305"
+   "canonical": "{\"checked_at\":1795003600,\"confirmed_at\":1795000000,\"fields\":{\"cve_id\":\"CVE-2026-0001\",\"name\":null},\"id\":\"CVE-2026-0001\",\"level\":\"none\",\"ruleset\":5,\"source\":\"kev\"}",
+   "sha256": "4cbf9b491667879dbf07bcad4c031e198c5471b47ef9e2b33860c47d26dfa9db"
   }
  ],
  "levels": [
