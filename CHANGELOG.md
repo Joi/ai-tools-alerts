@@ -18,7 +18,7 @@ What a reader trusts. A catalog event counts when its signature verifies, its ke
 
 What does not change. Nothing in the catalog path can delay or fail an alert. The fetch runs after every notification and correction of a run, under its own lock (never waited for), with 10 seconds for the request and 5 seconds of signature checks. A run that interrupts does no catalog work at all, not even a read of the stored catalog, because the session-start hook prints its line only once the command has ended. A run whose pull failed, or whose alerts are stale or unverified, makes no catalog request and lists what is stored. A catalog failure is one line (on stderr in `run`, in `pull`'s own line) and changes no exit code and no alert output.
 
-A key that the manifest drops is a rollback boundary for the catalog: its entries do not count, their dates included, so an older entry for the same advisory by a key that remains shows again while the mirror serves it. The manifest is read from the state directory at the moment of use, so a pull that another process finishes during the catalog request governs.
+A key that the manifest drops is a rollback boundary for the catalog: its entries do not count, their dates included, so an older entry for the same advisory by a key that remains shows again while the mirror serves it (unless the size caps had evicted entries up to its date: nothing at or before that date returns, whoever signed it). The manifest is read from the state directory at the moment of use, so a pull that another process finishes during the catalog request governs.
 
 For members: copy the hook, the skill and the snippet again to get the note and the rule; the CLI alone already lists the matches in `check`.
 

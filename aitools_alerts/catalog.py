@@ -27,11 +27,14 @@ checkpoint is a later slice.
 A key the manifest drops is a rollback boundary: its entries do not count, their dates
 included, so where the mirror still serves an older root of the same advisory by a key
 that remains, that root is admitted again and shows. A removed key's word on what is
-newest is not kept.
+newest is not kept. The eviction floor is the one exception: it is a date and carries
+no signer, so nothing dated at or before it returns, whoever signed it.
 
 The manifest is read from the state directory at the moment of use, after the GET and
 at every ``current``, never from the caller's ``State`` alone: a pull another process
-finished meanwhile (a revocation, a retraction) governs.
+finished meanwhile (a revocation, a retraction) governs. The alert events are the
+caller's own: an alert thread governs a catalog entry in the command that also reports
+that thread, so no command drops an advisory from both lists.
 
 An alert thread governs (``current``): the service's word on an advisory it alerts
 about is the thread, a curator's correction or retraction included.
@@ -367,9 +370,10 @@ def _spoken(state: State, m) -> dict:
     is an applied alert root this reader recognises (a manifest key's root, bound to an
     alert channel, with a block that validates) and the applied replies to it that the
     alert reader takes as changes: an orphan reply, or an event that only mentions
-    another, speaks for nothing, and neither does a reply the alert reader ignores (a
-    relay-bot's on a curator's thread, which is discussion, and a patch that names
-    ``id`` or ``posted_by``, which no thread accepts). Read from those events themselves, the root's block and every reply's,
+    another, speaks for nothing, and neither does a reply the alert reader takes as no
+    change: a relay-bot's on a curator's thread (discussion) and a translation (a
+    ``lang:`` reply). A reply never gives the thread an ``id``: no thread accepts one
+    from a patch; its aliases and products count. Read from those events themselves, the root's block and every reply's,
     never from the thread's current state: a patch that drops an alias or a product
     releases nothing, and a retracted or expired thread still speaks."""
     channels = pull.channel_ids()
@@ -386,9 +390,11 @@ def _spoken(state: State, m) -> dict:
             continue
         block = pull._patch(ev["content"]) or {}
         ids, products, root_role = threads[ref]
-        if not is_root and ((manifest.role_of(m, ev["pubkey"]) != "curator" and root_role == "curator")
-                            or set(block) - (pull._PATCH_KEYS - {"id", "posted_by"})):
-            continue
+        if not is_root:
+            if ((manifest.role_of(m, ev["pubkey"]) != "curator" and root_role == "curator")
+                    or pull._first_line(ev["content"]).startswith("lang:")):
+                continue
+            block = {k: v for k, v in block.items() if k != "id"}
         aliases = block.get("aliases")
         ids.update(i.casefold() for i in (block.get("id"), *(aliases if isinstance(aliases, list) else ()))
                    if isinstance(i, str))
@@ -418,9 +424,8 @@ def current(state: State, root: str) -> list[Entry]:
     [] when the state was pulled under another trust root, with no manifest, and with
     no spec file or a bad one. Never raises."""
     try:
-        state = _fresh(state)
-        cid, m = channel_id(), _manifest(state, root)
-        if cid is None or m is None:
+        cid, m = channel_id(), _manifest(_fresh(state), root)
+        if cid is None or m is None or state.manifest_root != root:
             return []
         retracted = {i.casefold() for i in m.retracted}
         spoken = _spoken(state, m)
@@ -467,6 +472,8 @@ def mark_told(state: State, root: str, event_ids) -> bool:
             new = (set(event_ids) & {ev["id"] for ev in events}) - told
             if new:
                 doc = {"v": VERSION, "roots": {**roots, root: {**rec, "told": sorted(told | new)}}}
+                if _size(doc) > MAX_BYTES:  # another root's record took the room: it goes, as in a merge
+                    doc = {"v": VERSION, "roots": {root: doc["roots"][root]}}
                 if _size(doc) > MAX_BYTES:
                     return False
                 write_json(state.dir / FILE, doc)

@@ -96,7 +96,7 @@ README (a section on the catalog and its limit), `docs/design.md` "Catalog chann
 - The read policy: a key removed from the manifest loses its entries on the next read, also when the pull that brought the manifest then failed and when the newer manifest is the bundled one; a changed or removed spec file shows nothing; state under another trust root shows nothing.
 - Precedence: a thread with the same product and id hides the entry, by an alias on either side, when retracted, and after a curator patch dropped the alias or the product; a thread for another product does not; a package name and its tool name are one product; the manifest's `retracted` hides by id or alias; a retracted newer entry keeps its older linked entry hidden; of two visible linked entries the newer shows; three entries linked only through the oldest are one advisory; an orphan reply and an unmarked mention govern nothing.
 - Added by the plan review: failed signatures are not verified twice, so a good entry behind them is reached on the second fetch; the size cap drops another root's record first; a catalog event changes no checkpoint; released readers v0.1.4, v0.1.7, v0.8.5 and v0.8.6 show the same with the served catalog and the store in their state directory.
-- The member's entry points, with a signed catalog-only block at critical: `check` and `run` print it and exit 0; `notify.send` is never called; `run --json` has it under `catalog` with `matches`, `unseen_critical` and `held_critical` empty; `catalog_unseen` is 1 on the first `run --json` under the hook's variable and 0 on the second, and stays 1 without the variable; the record is written after the JSON is printed; the catalog fetch is the last of `_notify`, `_correct`, `_source_check` and itself in text, JSON and quiet runs; text `run` records nothing as told; `check --json` is unchanged; `plan` refuses the id; `auto_apply` in the member's config changes nothing; a `may apply` match shows with that reason and is not counted unseen; a run with an unseen critical alert reads no catalog and still exits 2 with its notification sent.
+- The member's entry points, with a signed catalog-only block at critical: `check` and `run` print it and exit 0; `notify.send` is never called; `run --json` has it under `catalog` with `matches`, `unseen_critical` and `held_critical` empty; `catalog_unseen` is 1 on the first `run --json` under the hook's variable and 0 on the second, and stays 1 without the variable; the record is written after the JSON is printed; the catalog fetch is the last of `_notify`, `_correct`, `_source_check` and itself in text, JSON and quiet runs; text `run` records nothing as told; `check --json` is unchanged; `plan` refuses the id; `auto_apply` in the member's config changes nothing; a `may apply` match shows with that reason and is counted unseen like any other; a run with an unseen critical alert reads no catalog and still exits 2 with its notification sent.
 - The hook prints the note for `"catalog_unseen": 2`, nothing for 0, and a title that quotes the key cannot forge it. The agent texts carry the catalog rules.
 
 ## Decisions
@@ -154,6 +154,18 @@ None that block. Follow-ups to file: the catalog checkpoint; the source check fo
 11. SUBSTANTIVE, `mark_told` could pass the 16 MiB cap: fixed. The merge measures the store with every entry told, and `mark_told` checks the same cap.
 
 Also from the same-model pass: the changelog and README now say where a fetch failure is printed; an entry's own `expires_at` is not applied (an entry shows until replaced, retracted or governed); the budget wording is "at a cost too small to count".
+
+## Delta review (b2da23f since 8717b59: fresheyes gpt-6.2-sol high, FAILED, 7 findings labelled major, taken as SUBSTANTIVE): dispositions
+
+1. `_spoken` and the alert replay differed: fixed. A `lang:` reply governs nothing; a reply's `id` is ignored and its aliases and products count.
+2. A pull finished by another process during the request could drop an advisory from both lists of one command: fixed. The manifest is read fresh; the alert events that govern are the command's own.
+3. The JSON's stale reading and the fetch decision could differ: fixed. Both come from one reading, taken before anything is sent.
+4. Room for told ids was kept for one root only: fixed. `mark_told` drops another root's record when the cap is met, as a merge does.
+5. The rollback rule and the eviction floor overlap: stated. The floor is a date with no signer and governs; module text and changelog say so. No code change.
+6. The spec's test list and the plan's `cmd_run` step were behind the code: fixed in both.
+7. No test made the write of a catalog line fail: fixed, a fourth case of the isolation test.
+
+No further review pass: the gate and the patrol follow.
 
 ## Amended after the plan review
 

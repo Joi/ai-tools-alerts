@@ -365,6 +365,30 @@ def test_a_pull_that_another_process_finishes_during_the_fetch_governs(mirror):
     assert catalog.current(st, mirror.root) == []
 
 
+def test_an_alert_another_process_pulled_does_not_hide_the_entry_from_this_command(mirror):
+    """This command built its alert matches before the catalog request. A thread another
+    process pulls meanwhile is not in them, so it must not hide the catalog entry either:
+    the advisory would be in neither list. The next command has both sides."""
+    mirror.catalog_post(mirror.bot_sec, notice())
+    _, st = do_pull(mirror)
+    mirror.root_post(mirror.bot_sec, notice(level="high"), files=("feed.json",))
+    assert alerts(mirror)[0].error is None  # the other process
+    assert len(catalog.current(st, mirror.root)) == 1 and pull.advisories(st) == []
+    assert catalog.current(State.load(), mirror.root) == []
+
+
+def test_marking_told_drops_another_roots_record_when_the_cap_is_met(mirror, monkeypatch):
+    mirror.catalog_post(mirror.bot_sec, notice())
+    _, st = do_pull(mirror)
+    doc = json.loads((st.dir / catalog.FILE).read_text())
+    doc["roots"]["f" * 64] = {"at": 1, "events": []}
+    (st.dir / catalog.FILE).write_text(json.dumps(doc))
+    monkeypatch.setattr(catalog, "MAX_BYTES", catalog._size(doc) + 10)  # no room for one more id
+    ids = [e.event_id for e in catalog.current(st, mirror.root)]
+    assert catalog.mark_told(st, mirror.root, ids) is True and catalog.unseen(st, mirror.root, ids) == []
+    assert list(json.loads((st.dir / catalog.FILE).read_text())["roots"]) == [mirror.root]
+
+
 def test_a_retraction_another_process_pulled_hides_the_entry_at_once(mirror):
     mirror.catalog_post(mirror.bot_sec, notice())
     _, st = do_pull(mirror)
@@ -537,12 +561,20 @@ def test_a_reply_the_alert_reader_ignores_governs_nothing(mirror):
     bot_root = mirror.root_post(mirror.bot_sec, notice(id="GHSA-botr-botr-botr", level="high"), files=("feed.json",),
                                 created_at=T0 + 110)
     mirror.reply(mirror.bot_sec, bot_root, mirror.patch_text(id="GHSA-othr-othr-othr"), created_at=T0 + 210)
+    # a curator's translation that carries a block is a translation, never a change
+    mirror.reply(mirror.cur_sec, cur_root, "lang: ja\n\n題\n本文\n\n" + mirror.patch_text(**hermes), created_at=T0 + 215)
     do_pull(mirror)
     assert sorted(titles(mirror)) == ["Cursor entry", "Hermes entry"]
-    # the control: a reply the reader does take governs (a bot's widening of its own thread)
+    # the controls: what the reader can take governs. A bot's patch on its own thread that
+    # names an id too still adds its products (the id alone is ignored) ...
+    mirror.reply(mirror.bot_sec, bot_root, mirror.patch_text(id="GHSA-zzzz-zzzz-zzzz", aliases=["GHSA-herm-herm-herm"], **hermes),
+                 created_at=T0 + 218)
+    do_pull(mirror)
+    assert titles(mirror) == ["Cursor entry"]
+    # ... and a bot's widening of its own thread
     mirror.reply(mirror.bot_sec, bot_root, mirror.patch_text(aliases=["GHSA-othr-othr-othr"]), created_at=T0 + 220)
     do_pull(mirror)
-    assert titles(mirror) == ["Hermes entry"]
+    assert titles(mirror) == []
 
 
 def test_a_catalog_event_changes_no_checkpoint(mirror):
@@ -691,7 +723,7 @@ def test_the_catalog_is_fetched_after_every_notification_and_correction_of_a_run
         assert order.count("_catalog_pull") == 1 and order[-1] == "_catalog_pull"
 
 
-@pytest.mark.parametrize("broken", ["_catalog_lines", "_catalog_json", "_catalog"])
+@pytest.mark.parametrize("broken", ["_catalog_lines", "_catalog_json", "_catalog", "print"])
 def test_a_failure_in_showing_the_catalog_costs_the_alert_output_nothing(member, capsys, monkeypatch, broken):
     """Matching, rendering or writing a catalog entry fails (a damaged data file, a title
     the stream cannot encode): the alert lines, the JSON object and the exit status stand."""
@@ -704,7 +736,11 @@ def test_a_failure_in_showing_the_catalog_costs_the_alert_output_nothing(member,
 
     def boom(*a, **k):
         raise UnicodeEncodeError("ascii", "é", 0, 1, "ordinal not in range")
-    monkeypatch.setattr(cli, broken, boom)
+    if broken == "print":  # the write of a catalog line itself fails, as on a stream that cannot encode it
+        real_print = print
+        monkeypatch.setattr("builtins.print", lambda *a, **k: boom() if a and str(a[0]).startswith("CATALOG ") else real_print(*a, **k))
+    else:
+        monkeypatch.setattr(cli, broken, boom)
     assert cli.main(["check"]) == 0
     got = capsys.readouterr()
     assert "HIGH: the alert" in got.out and "1 advisories, 1 matches on this machine" in got.out
@@ -715,7 +751,7 @@ def test_a_failure_in_showing_the_catalog_costs_the_alert_output_nothing(member,
     got = capsys.readouterr()
     data = json.loads(got.out)
     assert len(data["matches"]) == 1
-    if broken == "_catalog_lines":  # the JSON form prints no lines
+    if broken in ("_catalog_lines", "print"):  # the JSON form prints no catalog line
         assert len(data["catalog"]) == 1 and cli.CATALOG_FAILED not in got.err
     else:
         assert data["catalog"] == [] and data["catalog_unseen"] == 0 and cli.CATALOG_FAILED in got.err

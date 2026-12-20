@@ -1842,10 +1842,12 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
     threads, pairs = _matches(a, st)  # one inventory collection per run (the hook's time budget)
     pending, held, grants, loose = _interrupts(a, st, s, pairs)
     pending, held = _reserve(st, pending, held, grants, loose)  # before anything is reported
+    # read once: what the JSON says and what the catalog fetch below is decided by never differ
+    stale, unverified = _stale_since(a, st), _unverified(a, st)
     if a.json:
         cache, old = _cache(a, st, s), _ruleset_outdated(a, st)
         out = {"pull_error": res.error, "ignored_env": a.ignored_env,
-               "stale_since": _stale_since(a, st), "unverified": _unverified(a, st),
+               "stale_since": stale, "unverified": unverified,
                "min_cli": _min_cli(a, st), "ruleset_outdated": old,
                "matches": [_match_json(t, m, cache, old is None) for t, m in pairs],
                "unseen_critical": sorted({r for t, _ in pending for r in t.root_ids}),
@@ -1907,7 +1909,7 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
     # the session-start hook says its line only once this command has ended. A run whose
     # pull failed, or whose alerts are stale or unverified (the hook's second line), fetches
     # nothing and matches what is stored. The next run reads it.
-    if not pending and not res.error and _stale_since(a, st) is None and _unverified(a, st) is None:
+    if not pending and not res.error and stale is None and unverified is None:
         cat = _catalog_pull(a, st, s.mirror_url)
         if cat["result"] not in _CATALOG_QUIET:
             _err(f"catalog: {cat['result']} (using the last stored catalog)")
