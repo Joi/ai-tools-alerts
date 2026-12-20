@@ -29,7 +29,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from urllib.parse import quote
 
-from . import TRUST_ROOT_PUBKEY, __version__, check, config, curator, inventory, nostr, notify, pull, relay, ruleset, schema, verify, versions
+from . import TRUST_ROOT_PUBKEY, __version__, catalog, check, config, curator, inventory, nostr, notify, pull, relay, ruleset, schema, verify, versions
 from .state import MAX_STRIKE_ROOTS, MAX_STRIKES, State, StateError, no_probation, no_support
 
 TRUST_ROOT_ENV = "AITOOLS_ALERTS_TRUST_ROOT"
@@ -184,18 +184,80 @@ def _pull(a, st: State, url: str, s: config.Settings) -> pull.PullResult:
     return res
 
 
+# ------------------------------------------------- 8nb4: the catalog (aitools_alerts/catalog.py)
+
+CATALOG_HEADING = ("Catalog advisories that match this machine (not alerts: they never interrupt, and they are "
+                   "not checked against their source from this machine):")
+_CATALOG_QUIET = ("ok", "off", "absent", "busy")  # results that are no failure
+# Set to 1 by the session-start hook, which says once that a catalog entry matches: only
+# then does ``run --json`` record what it reported as told. A hook copied before the
+# catalog, a skill and a person at a prompt leave the record alone, so the note is not
+# used up by a caller that never shows it.
+CATALOG_TOLD_ENV = "AITOOLS_ALERTS_CATALOG_TOLD"
+
+
+def _catalog_pull(a, st: State, url: str) -> dict:
+    """Fetch the mirror's catalog into its own store. Called after the alert pull, and in
+    ``run`` after every notification and correction was sent: it never holds the state
+    lock, is bounded by the wall clock, and never fails a command (``catalog.fetch``)."""
+    return catalog.fetch(url, st, pull.default_fetch, a.root, pull.time.time())
+
+
+def _catalog_note(cat: dict) -> str:
+    return f"{cat['entries']} entries" if cat["result"] == "ok" else cat["result"]
+
+
+def _catalog(a, st: State) -> list:
+    """(catalog entry, Match) for this machine: the current catalog entries no alert
+    thread governs (``catalog.current``), matched as alerts are (``check.match``), with
+    the inventory ``_matches`` collected. Never part of ``_matches``' pairs: a catalog
+    match is told, and never interrupts, notifies or auto-applies."""
+    entries = catalog.current(st, a.root)
+    if not entries:
+        return []
+    inv = a.__dict__.get("inv")
+    inv = inv if inv is not None else inventory.collect()
+    by_adv = {id(e.adv): e for e in entries}
+    return [(by_adv[id(m.adv)], m) for m in check.match([e.adv for e in entries], inv)]
+
+
+def _catalog_lines(a, st: State) -> list[str]:
+    """What ``check`` and ``run`` print for the catalog matches: the heading, then per
+    match one line, its source, and its actions planned with an empty member config, so
+    none is ever under auto-apply and no command is shown."""
+    out = []
+    for e, m in _catalog(a, st):
+        ver = m.installed.version or "unknown version"
+        out.append(f"CATALOG {e.adv.level.upper()}: {e.adv.title} [{m.installed.name} {ver}: {m.reason}] "
+                   f"(id {e.adv.id}, catalog {e.event_id[:12]})")
+        out.append(_source_line(e.adv))
+        out += [f"  {check.describe(x)}" for x in check.plan(m, check.Config()).prepare]
+    return [CATALOG_HEADING, *out] if out else []
+
+
+def _catalog_json(e, m) -> dict:
+    source, primary = _source(e.adv)
+    return {"event": e.event_id, "id": e.adv.id, "aliases": list(e.adv.aliases), "level": e.adv.level,
+            "title": e.adv.title, "posted_by": e.adv.posted_by, "reason": m.reason, "source": source,
+            "source_primary": primary, "sources": [asdict(x) for x in e.adv.sources],
+            "installed": asdict(m.installed), "product": asdict(m.product) if m.product else None,
+            "actions": [asdict(x) for x in check.plan(m, check.Config()).prepare]}
+
+
 def cmd_pull(a, st: State, s: config.Settings) -> int:
     url = config.check_mirror_url(a.mirror_url) if a.mirror_url else s.mirror_url
     res = _pull(a, st, url, s)
     if res.error:
         _err(res.error)
         return 1
+    cat = _catalog_pull(a, st, url)
     dropped = ", ".join(f"{k} {v}" for k, v in sorted(res.dropped.items())) or "none"
     cp = st.checkpoint_for(a.root)
     if reason := _unverified(a, st):  # the pull went through, but e.g. the mirror's checkpoint is out of date
         _err(UNVERIFIED_LINE.format(reason=reason))
     print(f"pulled manifest v{res.manifest.version}: {len(res.new_events)} new events, "
-          f"{len(st.events)} stored, dropped: {dropped}; checkpoint {cp.seq} lists {len(cp.events)} events")
+          f"{len(st.events)} stored, dropped: {dropped}; checkpoint {cp.seq} lists {len(cp.events)} events"
+          f"; catalog: {_catalog_note(cat)}")
     return 0
 
 
@@ -315,7 +377,7 @@ def _matches(a, st: State) -> tuple[list, list]:
     # swfe: a list this machine's check refused stays reported, whatever the check reads today
     active = [replace(t, narrow_refused=True) if _narrow_refused(t, st) else t for t in active]
     threads = _entries(active, a.__dict__.setdefault("warned", set()))
-    inv = inventory.collect()
+    inv = a.inv = inventory.collect()  # kept for the catalog's matches (``_catalog``)
     ms = check.match([t.adv for t in threads], inv)
     by_adv = {id(t.adv): t for t in threads}
     # c1g2: the states a published lowering or a curator's hold asks the sources about,
@@ -1145,7 +1207,7 @@ def _stale_since(a, st: State) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min(since, schema.MAX_TIMESTAMP)))
 
 
-def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True) -> int:
+def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True, catalog_lines: bool = True) -> int:
     threads, pairs = _matches(a, st)
     if a.json:
         cache = _cache(a, st, s)
@@ -1193,6 +1255,8 @@ def cmd_check(a, st: State, s: config.Settings, source_lines: bool = True) -> in
         for t in other:
             print(f"  CRITICAL: {_title(t, s)} (id {t.adv.id}, {_thread_ref(t)})")
     for line in _source_lines(a, st, s, threads) if source_lines else ():
+        print(line)
+    for line in _catalog_lines(a, st) if catalog_lines else ():
         print(line)
     print(f"{len(threads)} advisories, {len(pairs)} matches on this machine")
     return 0
@@ -1579,7 +1643,7 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
                "held_critical": sorted({r for t, _ in held for r in t.root_ids})}
     elif not a.quiet:
         a.json = False
-        cmd_check(a, st, s, source_lines=False)  # printed below, once the sources are read
+        cmd_check(a, st, s, source_lines=False, catalog_lines=False)  # printed below, once the sources are read
     withheld: set = set()  # cftg: what a probation begun since ``_reserve`` kept from being sent
 
     def send(them, loose, pairs, withheld) -> int:
@@ -1623,16 +1687,33 @@ def cmd_run(a, st: State, s: config.Settings) -> int:
             pending = pending + late
             if not a.quiet and before != levels():
                 print("After the source check:")  # what was listed above is no longer what stands
-                cmd_check(a, st, s, source_lines=False)
+                cmd_check(a, st, s, source_lines=False, catalog_lines=False)
         for line in () if a.quiet else _source_lines(a, st, s, threads, got):
             print(line)
     # 53fy: a critical this machine was notified of whose fixed version the source contradicts
     status = correct(pairs, got) or status
     pending = [x for x in pending if x[0].root_id not in withheld]  # held, not an interrupt
+    # 8nb4: the catalog, once every notification and correction of this run was sent, and
+    # not at all in a run that interrupts or whose pull failed: the next run reads it.
+    # What is stored is matched either way.
+    if not res.error and not pending:
+        cat = _catalog_pull(a, st, s.mirror_url)
+        if cat["result"] not in _CATALOG_QUIET:
+            _err(f"catalog: {cat['result']} (using the last stored catalog)")
+    for line in () if a.quiet or a.json else _catalog_lines(a, st):
+        print(line)
     if a.json:
         out["held_critical"] = sorted({*out["held_critical"], *(r for r in out["unseen_critical"] if r in withheld)})
         out["unseen_critical"] = [r for r in out["unseen_critical"] if r not in withheld]
+        found = _catalog(a, st)
+        out["catalog"] = [_catalog_json(e, m) for e, m in found]
+        # what the session-start hook says once, quietly; a ``may apply`` match is listed and never counted
+        new = catalog.unseen(st, a.root, {e.event_id for e, m in found if m.reason != check.MAY_APPLY})
+        out["catalog_unseen"] = len(new)
         print(json.dumps(out, indent=2))
+        if new and os.environ.get(CATALOG_TOLD_ENV) == "1":
+            sys.stdout.flush()
+            catalog.mark_told(st, a.root, new)  # the last act: after the caller has the count
     return EXIT_UNSEEN_CRITICAL if pending else status
 
 
