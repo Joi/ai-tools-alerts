@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.9 — 2026-12-21
 
-A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.8.
+One change in two halves, released together: a vendor's own repository advisory counts beside an alert that leads with the CVE, in a member's check (ai-tools-alerts#pyfd) and in the poster (ai-tools-alerts#92pz, item 2). Install the poster and the CLI together: an earlier CLI that checks an alert's source shows a raise that rests on such an entry as "not verified from this machine". The mirror exporter differs from 0.8.8 only in the release its page names. No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.8.
+
+A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster's half is the next entry. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.8.
 
 What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check reads the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not: an alias counted only when the database's own entry named the CVE. So the poster could set no level on such an entry that a member's check could read, and Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
 
