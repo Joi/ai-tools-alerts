@@ -146,6 +146,8 @@ WORDING_CALLS = 4  # model calls for headlines a run (c6ak): roots are high or c
 WORDING_SECONDS = 60  # no wording call starts after this many seconds of them in a run
 MAX_RUN_PAGES = 40  # authoritative pages fetched per run; a candidate past it waits for the next
 RETIRE_PAGES = 10  # z360: new pages a run may read judging a retired thread's ids; the rest wait
+RENOTICE = 2  # ark8: listed notices whose first id is read again in a run
+RENOTICE_PAGES = 2  # ark8: new pages fetched for each of them, apart from MAX_RUN_PAGES
 RETRY_DAYS = 7  # 3qyq: a candidate whose advisory the API did not give is admitted again this long
 UNREAD_NAMED = 40  # vszx: the ids one run's "not read" line names; the rest are counted
 UNREADABLE = "id no reader can read, not posted"  # xm9j: the ``skipped:`` line's count of roots and copies refused for their id
@@ -242,6 +244,10 @@ class Run:
         self._released = None  # z360: the base ids retired threads released (``released``)
         # btqg: the mirror a join by fix reads (``_gone``): (trust root, fetch), set by ``run``.
         self.mirror = (TRUST_ROOT_PUBKEY, None)
+        # ark8: the catalog inventory as ``run`` read it (``catalog.inventory``), and
+        # ``<product>|<id>`` of every candidate of this run, set by ``run``.
+        self.listed: tuple = ({}, {}, {})
+        self.sighted: set[str] = set()
 
     def save(self):
         inputs.save_state(self.config.state, self.state)
@@ -1272,6 +1278,30 @@ class Run:
             return None
         if ev.url is not None:
             self.confirmed.setdefault(ev.url, set()).update(ev.ids)
+        if ev.structured:  # 6wy8: the package box was read, whatever it states (a box may state no range and no fix)
+            # The candidate's own id only: another record that the page's ids name read no box itself.
+            self.boxed.add(f"{scope.name}|{c.id.casefold()}")
+        # s6mt: what the level can rest on, as fields. m50q: from the vendor's repository where
+        # the database has no entry for the id its page confirmed (``_tied`` then keeps such a
+        # reading only for the first id of the post, the one a member's check asks a repository for).
+        a = self._admitted(c, scope, ev, lambda i: self._admit_read(i, self._first_repos(c, scope, i)))
+        if ev.structured and ev.ghsa and not any(r[0] == "ghsa" for r in a.readings) and not self.is_synthetic(c):
+            # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
+            # candidate goes on as its other evidence rates it, and is admitted again each
+            # run for RETRY_DAYS from first sight: a held notice whose fields support more
+            # then posts, with no new input record.
+            self.saw(scope.name, c.id)  # only a first sight on record bounds the retry: none, no retry
+            if f"{scope.name}|{c.id.casefold()}" in self.state["waiting"] \
+                    and self.now - self.first_seen(scope.name, [c.id]) < RETRY_DAYS * 86400:
+                self.defer([(c, scope)])
+        return a
+
+    @staticmethod
+    def _admitted(c, scope, ev, read):
+        """c as evidence ``ev`` states it (``admit``): the ids, sources, title, fix and
+        range of the source that confirmed it, and its readings, the ``ghsa`` one from
+        ``read``. Nothing of the run or its state is written here (ark8: the pass over
+        listed notices builds its candidate with it too)."""
         known = _fold([c.id])
         aliases = []
         for a in [*c.aliases, *sorted(i.upper() if i.startswith("cve-") else "GHSA" + i[4:] for i in ev.ids)]:
@@ -1296,32 +1326,16 @@ class Run:
         # A record's own level inputs count only when the vendor's advisory page bound the id
         # to the product by its fields and the record cites nothing but what is kept here.
         trusted = ev.structured and len(kept) == len(c.sources)
-        if ev.structured:  # 6wy8: the package box was read, whatever it states (a box may state no range and no fix)
-            # The candidate's own id only: another record that the page's ids name read no box itself.
-            self.boxed.add(f"{scope.name}|{c.id.casefold()}")
         title = candidates._title(ev.title, candidates._Hosts(candidates.FLEET_HOSTS)) if ev.title \
             else c.source_title if ev.kev else None
         severity = "; ".join(x for x in (ev.severity, title if ev.url else None) if x) or None
         text = candidates._title(ev.text, candidates._Hosts(candidates.FLEET_HOSTS), candidates.MAX_SOURCE_TEXT) \
             if ev.url and ev.text else c.source_text if ev.kev else None  # c6ak: wording only
-        # s6mt: what the level can rest on, as fields. m50q: from the vendor's repository where
-        # the database has no entry for the id its page confirmed (``_tied`` then keeps such a
-        # reading only for the first id of the post, the one a member's check asks a repository for).
-        readings = rules.readings_for(c, ev, lambda i: self._admit_read(i, self._first_repos(c, scope, i)))
-        if ev.structured and ev.ghsa and not any(r[0] == "ghsa" for r in readings) and not self.is_synthetic(c):
-            # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
-            # candidate goes on as its other evidence rates it, and is admitted again each
-            # run for RETRY_DAYS from first sight: a held notice whose fields support more
-            # then posts, with no new input record.
-            self.saw(scope.name, c.id)  # only a first sight on record bounds the retry: none, no retry
-            if f"{scope.name}|{c.id.casefold()}" in self.state["waiting"] \
-                    and self.now - self.first_seen(scope.name, [c.id]) < RETRY_DAYS * 86400:
-                self.defer([(c, scope)])
         return replace(c, aliases=tuple(aliases), fixed=ev.fixed, affected=ev.affected, fix_per_range=ev.per_range,
                        sources=tuple(kept),
                        source_title=title, source_text=text,
                        severity_word=ev.severity,  # dmmf: the page's word, alone
-                       readings=readings,
+                       readings=rules.readings_for(c, ev, read),
                        advisory_severity=severity or (c.advisory_severity if trusted else None),
                        trojanized=c.trojanized is True and trusted, injection_exec=c.injection_exec is True and trusted)
 
@@ -1696,18 +1710,25 @@ class Run:
             return []
         if level == "notice" and not test and key not in w and len(w) < inputs.MAX_WAITING // 2:
             w[key] = seen  # first sight outlives the digest that lists it, for AGE_LIMIT (0dvh)
-        w = self.wording(c, scope, level, reason)  # c6ak: None for a notice, which posts no root
-        text, adv = compose.root_post(c, (level, reason), scope, posted_at=self.now, wording=w)
-        title = compose.source_title(c)
         if level == "notice":
             if test:  # the digest would list it without its marker
                 raise ValueError("a synthetic entry is never held for the digest")
-            self.hold(scope.name, adv, title,
+            adv = compose.root_post(c, (level, reason), scope, posted_at=self.now)[1]
+            self.hold(scope.name, adv, compose.source_title(c),
                       read=any(f"{scope.name}|{i.casefold()}" in self.boxed for i in (c.id, *c.aliases)),
                       # 431b: what a read of one member gives a held group: its highest fix, as before
                       part=compose.root_post(replace(c, fix_per_range=False), (level, reason), scope,
                                              posted_at=self.now)[1].products[0] if c.fix_per_range else None)
             return []
+        return self._root_items(c, scope, level, reason, ids, floor)
+
+    def _root_items(self, c, scope, level, reason, ids, floor=None):
+        """The journal items of a new root at ``level`` (above notice) for candidate c:
+        the root and its copy in the other channel. Raises ValueError when compose
+        refuses it (``plan_new``; ark8: ``_renotice``)."""
+        w = self.wording(c, scope, level, reason)  # c6ak
+        text, adv = compose.root_post(c, (level, reason), scope, posted_at=self.now, wording=w)
+        title = compose.source_title(c)
         chans = CHANNELS_FOR[level]
         claim = self._claim(rules._readings(c), [adv.id, *adv.aliases], scope.name) if ROOT_CLAIMS else None
         ja = self._ja(compose.root_post_ja, adv, reason, compose.fix_unexpressed(c), title,
@@ -2978,13 +2999,9 @@ class Run:
                        if isinstance(s, dict) and isinstance(s.get("url"), str)}.values(), key=order)  # btqg: learned
         retry, answered = False, None
         for scope in scopes:
-            text = next((x for x in scope.match if (r := rules.scope_of(x)) is not None and r.name == scope.name), None)
-            if text is None:
+            c = self._pointer(i, scope, urls)
+            if c is None:
                 continue
-            c = candidates.Candidate(
-                id=i, aliases=(), product_text=text, advisory_severity=None, local_level_hint=None,
-                exploited=False, trojanized=False, injection_exec=False, fixed=None, affected=None,
-                sources=tuple(candidates.Source(s["url"], s.get("published_at")) for s in urls), observed_at=None)
             ev = rules.evidence(c, scope, self.page)
             assigned = frozenset(_base(x) for x in ev.ids)
             if ev.ok and ev.structured and _base(i) in assigned and assigned.isdisjoint(bases):
@@ -2993,6 +3010,146 @@ class Run:
                 answered = answered or (False, assigned, None)
             retry = retry or ev.retry  # a fetch that may pass, a page not parsed, a budget spent
         return None if answered is None and retry else answered or (False, frozenset(), None)
+
+    @staticmethod
+    def _pointer(i, scope, srcs):
+        """A pointer candidate: id ``i``, the product by a text its scope entry matches,
+        and the URLs of ``srcs`` with their dates; None when no text of the entry
+        resolves to it. Everything else is read from the page (``rules.evidence``)."""
+        text = next((x for x in scope.match if (r := rules.scope_of(x)) is not None and r.name == scope.name), None)
+        if text is None:
+            return None
+        return candidates.Candidate(
+            id=i, aliases=(), product_text=text, advisory_severity=None, local_level_hint=None,
+            exploited=False, trojanized=False, injection_exec=False, fixed=None, affected=None,
+            sources=tuple(candidates.Source(s["url"], s.get("published_at")) for s in srcs), observed_at=None)
+
+    # ------------------------------------------------------------ a listed notice rated again (ark8)
+
+    def renotice(self) -> None:
+        """Rate again the notices a digest has listed, from their source's fields.
+
+        Once a digest lists a notice only the catalog inventory holds it, and no input
+        names it again. Each run reads the first id of at most RENOTICE of them, in a
+        lane of its own, and posts a root for one whose reading now gives more than
+        notice for its product. Eligible (``_listed``): a notice a digest marker names
+        and nothing else of the run or the journal does, GHSA first, of a product whose
+        fields can give more, news when first seen (0dvh), past the six hours a new high
+        waits, inside a notice's life. The eligible keys, sorted, are a ring this run
+        enters at the hour's place and reads two of, so in as many hourly runs as there
+        are notices each is read twice, once first and once second: none is always
+        behind another's requests.
+
+        The pass shares the readers and builders of the ordinary path and none of its
+        decisions: it never defers, records a first sight, holds, joins a thread or
+        rates by prose, and writes to the state only by journaling a root (``enqueue``)."""
+        known, seen, born = self.listed
+        marked = set(self.state["digested"])
+        life = ruleset.load().ttl_days["notice"] * 86400
+        todo = [got for k in sorted(known) if k in marked
+                and (got := self._listed(k, known[k], seen.get(k), born.get(k), life)) is not None]
+        if not todo:
+            return
+        k = self.now // 3600 % len(todo)
+        for scope, adv, first in (todo[k:] + todo[:k])[:RENOTICE]:
+            try:
+                self._renotice(scope, adv, first)
+            except (_Stop, LedgerError):
+                raise
+            except Exception as e:  # noqa: BLE001 - one notice's failure never costs the other its read
+                _say(f"{compose.public_form(adv['id'])}: not rated again: {type(e).__name__}")
+
+    def _free(self, scope, ids) -> bool:
+        """ark8: nothing else holds an advisory with ``ids``: no id is retracted, no thread
+        carries one under the product's name or a former one, no notice still held has
+        one, no journaled or withheld work names one, and no candidate of this run does.
+        Nothing is learned or written."""
+        keys = _fold(ids)
+        bases = self.gone | {_base(i) for i in self.gone}
+        return (bases.isdisjoint(keys | {_base(i) for i in ids})
+                and all(self.led.lookup(ids, scope=n) is None for n in (scope.name, *getattr(scope, "formerly", ())))
+                and self._former(scope, ids) is scope
+                and self._held_for(scope.name, ids) is None
+                and not self.busy(ids, scope.name, learn=False)
+                and not any(f"{scope.name}|{k}" in self.sighted for k in keys))
+
+    def _listed(self, key, adv, seen, born, life):
+        """ark8: (scope, block, first id as the API is asked for it) when the inventory's
+        notice under ``key`` may be rated again (``renotice``), else None. ``seen``: its
+        first sight, when the inventory kept one; the block's ``posted_at`` stands in,
+        which is never earlier, so a notice composed more than AGE_LIMIT after its
+        publication counts as old. ``born``: its publication date."""
+        i, first = adv["id"], recompute.lookup_id(adv["id"])
+        if adv["level"] != "notice" or first is None or not first.startswith("GHSA-") \
+                or not candidates.BOT_ID.fullmatch(i) or not recompute.publishable(i):
+            return None
+        scope = next((s for s in rules._default_index().values() if s.name == adv["products"][0]["name"]), None)
+        if scope is None or key != catalog.key(scope.name, i) \
+                or not (rules._class(scope) == "channel" or getattr(scope, "channel_if", None)):
+            return None
+        posted = adv["posted_at"]
+        when = min(seen, posted) if type(seen) is int else posted
+        if type(born) is not int or when - born > AGE_LIMIT or self.now - when < HOLD_SECONDS \
+                or self.now - posted >= life or adv["expires_at"] is not None:
+            return None  # the last: a notice with an end is a curator's or a test's, never rated again
+        if not self._free(scope, [i, *adv["aliases"]]):
+            return None
+        return scope, adv, first
+
+    def _renotice(self, scope, adv, first) -> None:
+        """ark8: read one listed notice's first id and post its root when the fields give
+        more than notice. Every step that does not hold ends the work with nothing
+        written; the notice comes round again (``renotice``)."""
+        repos = self._repos(scope.name)
+        got = self.api.read(first, "notice", repos)
+        if got is None or got.source != "ghsa" \
+                or RANK.get(ruleset.load().level([("ghsa", got.fields)], scope.name), 0) == 0:
+            return
+        # The advisory's own page first: a notice can hold other sources before it, and
+        # the pages read for it are RENOTICE_PAGES.
+        own = sorted(adv["sources"], key=lambda s: urlsplit(s["url"]).path.rstrip("/").rsplit("/", 1)[-1].casefold() != first.casefold())
+        c = self._pointer(adv["id"], scope, own)
+        if c is None:
+            return
+        new: dict = {}  # this notice's own pages: the run's MAX_RUN_PAGES and its cache are admission's
+
+        def page(url, allow):
+            if url in self.pages:
+                return self.pages[url]
+            if url not in new:
+                if len(new) >= RENOTICE_PAGES:
+                    raise rules.PageBudget
+                new[url] = self.fetch_page(url, allow, rules.FETCH_TIMEOUT)
+            return new[url]
+        ev = rules.evidence(c, scope, page)
+        if not (ev.ok and ev.structured and rules.ghsa_lookup(ev.ghsa) == first):
+            return  # the page failed, did not parse, or is not this advisory's
+        a = self._admitted(c, scope, ev, lambda i: self.api.read(i, "notice", repos if i == first else ()))
+        if len(a.readings) != 1 or a.readings[0][0] != "ghsa" or json.loads(a.readings[0][1]).get("ghsa_id") != first:
+            return
+        ids = [a.id, *a.aliases]
+        if not {_base(i) for i in (adv["id"], *adv["aliases"])} <= {_base(i) for i in ids}:
+            return  # the notice holds another advisory too (a fix group, faxq): the whole notice, or nothing
+        # Fields alone: with the prose inputs cleared the prose clauses give a notice, so
+        # the level is the reading's, held by the action rule as any root's (9kgk).
+        level, reason = rules.level_for(replace(a, advisory_severity=None, trojanized=False, injection_exec=False,
+                                                exploited=False), scope, False)
+        # Every id a source gave: the page's, and those the reading names (a CVE GitHub
+        # assigned since). The thread keeps them all, so a second notice whose reading
+        # names the same CVE finds it.
+        ids += [n for n in got.names if n.casefold() not in _fold(ids)]
+        if RANK[level] == 0 or not self._free(scope, ids):
+            return
+        if ROOT_CLAIMS and rules.claim_text(list(rules._readings(a)), [a.id, *a.aliases], scope.name, self.now) is None:
+            return  # a root of this pass rests on fields alone: with no claim a member could check, none is posted
+        try:
+            items = self._root_items(a, scope, level, reason, ids, "notice")  # its floor: no prose stands under it
+        except ValueError:
+            self.n["withheld"] += 1
+            return
+        _say(f"{compose.public_form(a.id)}: a listed notice, now {level} by its source's fields")
+        self.enqueue(items)
+
     def _own(self, events: dict, m, strict: bool = False) -> dict:
         """9cch: the mirror copy's events without the relay-bot events this poster did
         not sign (``sent.own``), for every read of the copy outside the signer. The
@@ -3176,18 +3333,7 @@ def _observed(c) -> int | None:
     return _epoch(c.observed_at)
 
 
-def _epoch(v) -> int | None:
-    if not v or not isinstance(v, str):
-        return None
-    try:
-        t = _dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if t.tzinfo is None:
-        t = t.replace(tzinfo=_dt.timezone.utc)
-    if len(v) == 10:  # a date only (KEV dateAdded): judged at its day's end, so an
-        return int(t.timestamp()) + 86399  # entry added on the floor's own day is never "old"
-    return int(t.timestamp())
+_epoch = inputs.epoch
 
 
 def _per_range_ok(entry) -> bool:
@@ -3453,12 +3599,20 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
     w_run = None  # c6ak: the run whose wording status the summary reports
     col_out: dict = {}  # 55r9: what gather learnt of the collector record, for health.note
     refused = 0  # runs in a row that refused it, this one included
+    cat_seen: dict = {}
+    listed: tuple = ({}, {}, {})
     try:
+        if cat_id:  # ark8: before the ledger lock is taken; no catalog file is read under it
+            try:
+                listed = catalog.inventory(config.catalog_known)
+            except Exception as e:  # noqa: BLE001 - the catalog never touches alert work
+                _say(f"catalog inventory not read: {type(e).__name__}: listed notices are not rated again this run")
         with Ledger(config.ledger) as led:
             state = inputs.load_state(config.state, now, config.backfill_days)
             r = Run(now, config, led, state, channels, send, page, digest_now=digest_now, skipped=skipped,
                     wording_call=wording_call, reader=sources.Reader(advisory_fetch))
             n, w_run = r.n, r
+            r.listed = listed
             _gate(state, led)
             recompute.begin(r.rc, now)  # ny5g: before anything is read, so a run that stops is known to have
             r.save_rc()
@@ -3493,7 +3647,9 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
                 n["in_scope"] = len(pairs)
                 # h340: only what an authoritative source states goes on, each candidate
                 # judged alone, before a merge could lend it another's sources.
+                r.sighted = {f"{scope.name}|{c.id.casefold()}" for c, scope in pairs}  # ark8
                 pairs = r.admit_all(pairs)  # vszx: the advisory reads in turn, the admissions in order
+                r.sighted |= {f"{scope.name}|{i.casefold()}" for a, scope in pairs for i in (a.id, *a.aliases)}
                 if r.gone:  # z360: a root naming a retracted id is hidden by every reader
                     kept = [(a, scope) for a, scope in pairs if r.gone.isdisjoint(_fold([a.id, *a.aliases]))]
                     if len(kept) < len(pairs):
@@ -3513,10 +3669,17 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
                 for i, (c, scope) in enumerate(merged):
                     r.one(c, scope)
                     merged[i] = None  # planned (or deferred by one() itself)
+                try:  # ark8: after the run's own candidates, which it never touches
+                    r.renotice()
+                except (_Stop, LedgerError):
+                    raise
+                except Exception as e:  # noqa: BLE001 - the pass never costs the run its other work
+                    _say(f"listed notices not rated again: {type(e).__name__}")
                 r.recompute(translate_kw.get("root", TRUST_ROOT_PUBKEY), mirror_fetch)
                 if cat_id:  # q03f: before the digest, which drops the notices it lists from held.
                     try:  # In memory only: no catalog file is touched under the ledger lock.
                         cat_snap, cat_at = catalog.snapshot(led, state["held"]), catalog.stamp()
+                        cat_seen = catalog.first_sights(state["held"], state["waiting"])  # ark8
                     except Exception as e:  # noqa: BLE001 - the catalog never touches alert work
                         cat_status = "error"
                         _say(f"catalog snapshot failed: {type(e).__name__}: {e}")
@@ -3585,7 +3748,7 @@ def run(now: int, config, *, send=None, ssh=None, kev_fetch=inputs.urllib_fetch,
         # they cannot delay an alert post, the checkpoint or the next run.
         if cat_id and english_ok and cat_status != "error":
             try:
-                cat_status = catalog.send_pass(config, cat_id, send, cat_snap, cat_at)
+                cat_status = catalog.send_pass(config, cat_id, send, cat_snap, cat_at, seen=cat_seen)
             except Exception as e:  # noqa: BLE001 - nothing here may reach the run's exit code
                 cat_status = "error"
                 _say(f"catalog pass stopped: {type(e).__name__}: {e}")

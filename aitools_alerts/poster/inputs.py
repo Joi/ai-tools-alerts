@@ -647,6 +647,21 @@ def load_state(path: Path, now: int, backfill_days: int) -> dict:
     return st
 
 
+def epoch(v) -> int | None:
+    """A source's time as epoch seconds, or None when it states none that reads."""
+    if not v or not isinstance(v, str):
+        return None
+    try:
+        t = _dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=_dt.timezone.utc)
+    if len(v) == 10:  # a date only (KEV dateAdded): judged at its day's end, so an
+        return int(t.timestamp()) + 86399  # entry added on the floor's own day is never "old"
+    return int(t.timestamp())
+
+
 def save_state(path: Path, st: dict) -> None:
     try:
         write_json(path, st)

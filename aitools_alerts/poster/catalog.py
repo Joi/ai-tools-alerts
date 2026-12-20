@@ -23,6 +23,15 @@ advisory that also has an alert thread, the alert thread governs). No replies, n
 Japanese copy, and never ``signer.record_sent``: no checkpoint lists a catalog event,
 because released readers refuse a checkpoint that names an event outside feed.json
 and critical.json.
+
+The inventory also keeps, per key, two times a later snapshot never moves forward
+(ai-tools-alerts#ark8): ``seen``, when the poster first saw the notice
+(``first_sights``), and ``published``, the earliest publication date a block under the
+key stated for its first id (``published``). ``main.run`` reads them with the blocks
+(``inventory``) once a run, before it takes the ledger lock and without the catalog
+lock: the file is replaced by a rename, so a read sees one pass's inventory or the
+next's. They decide whether a listed notice was news when first seen
+(``main.Run.renotice``).
 """
 
 from __future__ import annotations
@@ -35,7 +44,7 @@ import time
 from dataclasses import asdict
 
 from aitools_alerts import schema
-from aitools_alerts.poster import compose, inputs, rules
+from aitools_alerts.poster import candidates, compose, inputs, rules
 
 MAX_PER_RUN = 20  # sends a pass; switching the lane on with a full ledger catches up over runs
 DEADLINE = 120  # seconds after which a pass starts no new send
@@ -111,9 +120,66 @@ def snapshot(led, held) -> dict[str, dict | None]:
     return out
 
 
+def published(adv: dict) -> int | None:
+    """ark8: when the advisory's sources say it was published: the earliest date any
+    primary source of the block states, whatever its URL (a vendor's own page confirms
+    an advisory by its text, and a later source with a later date must not make it
+    young). The earliest is the side of posting nothing. None when none states one."""
+    dates = [t for s in adv.get("sources") or () if isinstance(s, dict) and isinstance(s.get("url"), str)
+             and schema.is_primary(s["url"])
+             and (t := inputs.epoch((s.get("published_at") or "").replace(" ", "T", 1))) is not None]
+    return min(dates, default=None)
+
+
+def first_sights(held, waiting) -> dict[str, int]:
+    """ark8: {key: first sight} for each held notice the poster's ``waiting`` map still
+    dates (it keeps a notice's first sight a week, 0dvh): the earliest it holds under
+    any id of the notice, since the record is made under the id first seen."""
+    out: dict[str, int] = {}
+    for h in held:
+        a = _valid(h.get("adv")) if isinstance(h, dict) else None
+        if a is None or not isinstance(h.get("scope"), str):
+            continue
+        seen = [t for i in (a["id"], *a["aliases"]) if type(t := waiting.get(key(h["scope"], i))) is int]
+        if seen:
+            out[key(h["scope"], a["id"])] = min(seen)
+    return out
+
+
+def inventory(path) -> tuple[dict, dict, dict]:
+    """ark8: (key -> advisory, key -> first sight, key -> publication date) as the
+    inventory holds them; a key has a publication date from the map, else from its own
+    block (a file written before the map). All empty for no file or one that does not
+    read. Needs no lock (the module docstring)."""
+    doc = _doc(path)  # one read: the three maps are one pass's, never two passes' mixed
+
+    def field(name):
+        return doc[name] if isinstance(doc.get(name), dict) else {}
+    if not isinstance(doc.get("known", {}), dict):
+        _say(f"{path.name} malformed; starting empty")
+        return {}, {}, {}
+    known = {k: a for k, a in field("known").items() if _valid(a) is not None}
+    seen = {k: t for k, t in field("seen").items() if k in known and type(t) is int}
+    born = {k: t for k, t in field("published").items() if k in known and type(t) is int}
+    for k, a in known.items():
+        if k not in born and (t := published(a)) is not None:
+            born[k] = t
+    return known, seen, born
+
+
 def _read(path, field: str) -> dict:
     """The file's ``field`` map; a missing file is empty, a malformed one is empty with
     a line on stderr (the lane then sends again, which is harmless)."""
+    doc = _doc(path)
+    if not isinstance(doc.get(field, {}), dict):
+        _say(f"{path.name} malformed; starting empty")
+        return {}
+    return doc.get(field, {})
+
+
+def _doc(path) -> dict:
+    """The file's document, read once; empty for a missing file, and for an unreadable
+    or malformed one with a line on stderr."""
     try:
         doc = inputs.read_regular_json(path, MAX_FILE)
     except FileNotFoundError:
@@ -121,10 +187,10 @@ def _read(path, field: str) -> dict:
     except (OSError, ValueError, RecursionError) as e:
         _say(f"{path.name} unreadable ({type(e).__name__}); starting empty")
         return {}
-    if not (isinstance(doc, dict) and doc.get("v") == VERSION and isinstance(doc.get(field, {}), dict)):
+    if not (isinstance(doc, dict) and doc.get("v") == VERSION):
         _say(f"{path.name} malformed; starting empty")
         return {}
-    return doc.get(field, {})
+    return doc
 
 
 _last = 0
@@ -144,19 +210,34 @@ def _encoded(doc) -> int:
     return len(json.dumps(doc, indent=1, sort_keys=True).encode("utf-8"))
 
 
-def remember(path, snap: dict, at: int = 0) -> int:
+def remember(path, snap: dict, at: int = 0, seen: dict | None = None) -> int:
     """Merge a snapshot stamped ``at`` into the inventory; returns the number of keys
     kept. ``at`` is ``stamp()``, taken under the ledger lock, so two runs' snapshots
     never share one and the later run's is larger. A key the inventory holds from a
     later snapshot keeps that one: two runs' passes can merge in either order. Called under the catalog lock only.
     Bounded by MAX_KEYS and KEEP_BYTES, measured as written, the oldest first sight
-    dropped first, so what is written is always readable (MAX_FILE)."""
+    dropped first, so what is written is always readable (MAX_FILE).
+
+    ``seen`` (ark8): ``first_sights`` of the same run. For a key the inventory keeps,
+    the earliest first sight ever given and the earliest publication date any of its
+    blocks stated are kept, so neither a later block nor a later sighting makes an old
+    notice young."""
     known = {k: a for k, a in _read(path, "known").items() if _valid(a) is not None}
     stamp = {k: t for k, t in _read(path, "at").items() if k in known and type(t) is int}
     # kk2q: when a key was taken out (its thread withdrawn by its source), so that an older
     # snapshot merged afterwards does not bring the advisory back
     gone = {k: t for k, t in _read(path, "gone").items() if k not in known and type(t) is int}
+    first = {k: t for k, t in _read(path, "seen").items() if type(t) is int}
+    born = {k: t for k, t in _read(path, "published").items() if type(t) is int}
+
+    def date(k, a):  # the block's own date, before a snapshot replaces the block: a file written before the map
+        if (t := published(a)) is not None:
+            born[k] = min(t, born.get(k, t))
+    for k, a in known.items():
+        date(k, a)
     for k, a in snap.items():
+        if _valid(a) is not None:  # ark8: a block that loses to a later snapshot still dates its key,
+            date(k, a)  # so the date kept does not depend on the order two passes merge in
         if max(stamp.get(k, 0), gone.get(k, 0)) <= at:  # equal: the same snapshot merged again
             if a is None:  # nothing of it waits to be sent
                 known.pop(k, None)
@@ -165,12 +246,19 @@ def remember(path, snap: dict, at: int = 0) -> int:
             else:
                 known[k], stamp[k] = a, at
                 gone.pop(k, None)
+    for k, t in (seen or {}).items():
+        if type(t) is int:
+            first[k] = min(t, first.get(k, t))
+    for k, a in known.items():
+        date(k, a)
     gone = dict(sorted(gone.items(), key=lambda x: x[1], reverse=True)[:MAX_KEYS])
     known = {k: a for k, a in known.items() if _in_scope(a["products"][0]["name"])}
     order = sorted(known, key=lambda k: (known[k]["posted_at"], k), reverse=True)[:MAX_KEYS]  # newest first
     while True:
         doc = {"v": VERSION, "known": {k: known[k] for k in order}, "at": {k: stamp.get(k, 0) for k in order},
-               **({"gone": gone} if gone else {})}  # no key without one: the file is as it was
+               **({"gone": gone} if gone else {}),  # no key without one: the file is as it was
+               **({"seen": m} if (m := {k: first[k] for k in order if k in first}) else {}),
+               **({"published": m} if (m := {k: born[k] for k in order if k in born}) else {})}
         if _encoded(doc) <= KEEP_BYTES or not order:
             break
         order = order[:len(order) * 9 // 10]  # the oldest tenth goes, until it fits
@@ -196,7 +284,7 @@ def _sent_ok(v) -> bool:
 
 
 def send_pass(config, channel_id: str, send, snap: dict | None = None, at: int = 0, clock=time.monotonic,
-              wait: float | None = None) -> str:
+              wait: float | None = None, seen: dict | None = None) -> str:
     """Merge ``snap`` into the inventory, then post what the inventory holds and the
     catalog channel lacks. Returns ``<sent>/<waiting>``, or ``busy`` when another
     pass held the lock for ``wait`` seconds (this run's snapshot is then not merged;
@@ -209,7 +297,7 @@ def send_pass(config, channel_id: str, send, snap: dict | None = None, at: int =
         if not _lock(fh, clock, LOCK_WAIT if wait is None else wait):
             return "busy"
         if snap is not None:
-            remember(config.catalog_known, snap, at)
+            remember(config.catalog_known, snap, at, seen)
         start = clock()  # the deadline counts sends, not the wait for the lock
         known = {k: a for k, a in _read(config.catalog_known, "known").items() if _valid(a) is not None}
         sent = {k: v for k, v in _read(config.catalog_state, "sent").items() if k in known and _sent_ok(v)}
