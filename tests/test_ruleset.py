@@ -544,7 +544,7 @@ def test_the_wire_tag_carries_the_canonical_bytes():
 
 def test_a_published_version_2_claim_is_judged_by_this_readers_rules():
     """9kgk: claims already signed under ruleset 2 stay well formed. This reader computes
-    with version 4 (version 3's rules): a KEV claim still agrees; a claim whose high rested on the severity
+    with version 5 (version 3's rules for these): a KEV claim still agrees; a claim whose high rested on the severity
     word alone is now a mismatch, so it can no longer support a high."""
     kev2 = {"id": "CVE-2026-0001", "source": "kev", "fields": dict(kev()[1]), "ruleset": 2, "level": "critical",
             "confirmed_at": 1795000000, "checked_at": 1795000000}

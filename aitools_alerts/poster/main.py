@@ -1162,8 +1162,8 @@ class Run:
         # m50q: each id with the repositories of every product whose page confirmed it, so
         # an id two products share is read for both in its own turn, not for the first alone
         asks: dict = {}
-        for (_, scope), ev in zip(pairs, evs):
-            if (i := self._asks(ev)) is not None and (repos := self._repos(scope.name)) not in asks.setdefault(i, []):
+        for (c, scope), ev in zip(pairs, evs):
+            if (i := self._asks(ev)) is not None and (repos := self._first_repos(c, scope, i)) not in asks.setdefault(i, []):
                 asks[i].append(repos)
         self.asked = set(asks)  # for the line about unread ids: these came from pages, through ghsa_lookup
         path = self.config.admit_turn if self.config.admit_turn_free() else None
@@ -1173,6 +1173,10 @@ class Run:
             before = self.api.requests
             for repos in asks[i]:
                 self._admit_read(i, repos)
+            if i in self.api.unread:
+                # m50q: the share ended between the database's 404 and a repository: the id
+                # keeps its turn, or one that always meets the last request is never read
+                break
             if self.api.requests > before:
                 made.add(i)
                 if i in seen:
@@ -1204,6 +1208,14 @@ class Run:
         (``verify._Run.repos``). Never a repository an event or a page names."""
         found = ruleset.load().repositories(product)
         return found if len(found) <= verify.MAX_REPOS else ()
+
+    def _first_repos(self, c, scope, i) -> tuple:
+        """m50q: the repositories admission asks for id ``i``, which the candidate's page
+        confirmed: the product's, when ``i`` is the candidate's own id, the first id of
+        the post it would make; none otherwise. Beside a CVE first id neither side reads
+        a repository (ai-tools-alerts#92pz), and a reading that could not count must not
+        stand in for the database's, whose later answer the candidate is admitted again for."""
+        return self._repos(scope.name) if i == recompute.lookup_id(c.id) else ()
 
     def _thread_read(self, e, lane):
         """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id, and
@@ -1285,7 +1297,7 @@ class Run:
         # s6mt: what the level can rest on, as fields. m50q: from the vendor's repository where
         # the database has no entry for the id its page confirmed (``_tied`` then keeps such a
         # reading only for the first id of the post, the one a member's check asks a repository for).
-        readings = rules.readings_for(c, ev, lambda i: self._admit_read(i, self._repos(scope.name)))
+        readings = rules.readings_for(c, ev, lambda i: self._admit_read(i, self._first_repos(c, scope, i)))
         if ev.structured and ev.ghsa and not any(r[0] == "ghsa" for r in readings) and not self.is_synthetic(c):
             # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
             # candidate goes on as its other evidence rates it, and is admitted again each
@@ -1380,7 +1392,8 @@ class Run:
     def _admit_read(self, i, repos=()):
         """An advisory read for a candidate: the ``admit`` lane, which no thread's read spends.
         ``repos`` (m50q): the repositories asked when the database has no entry, given only
-        for the id a vendor's page confirmed (``admit``); every other read is the database's."""
+        for a candidate's own id when its page confirmed it (``_first_repos``); every other
+        read is the database's."""
         return self.api.read(i, "admit", repos)
 
     def _tied(self, c, entry=None):
@@ -2202,8 +2215,13 @@ class Run:
         scope = rules.scope_named(e.scope, former=True)
         if scope is None:
             return
-        read = self._thread_read(e, "wait" if root in self.rc["dwell"] else "rest")
-        out, cves = recompute.outlived(e, scope, self.copy, rs, self.rc, read, turn)
+        lane = "wait" if root in self.rc["dwell"] else "rest"
+        # m50q: a member is judged as the first id of the root it would get, so its own
+        # repository entry is read for it; the thread itself by its first id, as ever
+        repos = self._repos(e.scope)
+        def read(i):
+            return self.api.read(i, lane, repos)
+        out, cves = recompute.outlived(e, scope, self.copy, rs, self.rc, self._thread_read(e, lane), turn, member=read)
         theirs = {_base(i) for i, _ in out} | {_base(i) for i in cves}
         known = [e.advisory.get("id"), *(e.advisory.get("aliases") or ()), *e.aliases]
         # the first id and what its source ties: not this run's loose ids, nor ids released before

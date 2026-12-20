@@ -1039,3 +1039,55 @@ def test_a_vendors_entry_never_lowers_below_what_the_page_gave(env):
     (e,) = entries(env)
     assert (e["level"], e["floor"]) == ("high", "high")
     assert hours(env, 1, 40) == [] and entries(env)[0]["level"] == "high"
+
+
+def test_a_thread_is_raised_when_the_vendors_entry_comes_to_state_more(env):
+    """Acceptance: a thread at high from the vendor's entry; the entry comes to list
+    embedded malicious code (CWE-506): the next run raises it, with a claim, and a
+    member's check of the raised thread confirms it."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R))
+    env.collector([finding(severity="moderate")])
+    run(env, 0)
+    env.api.put_repo(R, G, repo_json(G, R, cwes=("CWE-506",)))
+    assert hours(env, 1, 3) == [(1, "critical")]
+    (e,) = entries(env)
+    assert e["level"] == "critical" and e["claim"]
+    assert member(env, e)["claude-code\nClaude Code"]["result"] == "confirmed"
+
+
+def test_an_id_cut_off_before_its_repository_keeps_its_turn(env, requests):
+    """Twenty candidates in one record order, ten requests a run; one needs two (the
+    database's 404, then the repository). Whenever its turn falls on a run's last
+    request, the repository is asked first thing in the next run: it is never left
+    unread for good, and posts at high."""
+    ids = [f"GHSA-aaaa-bbbb-ee{k:02d}" for k in range(20)]
+    for i in ids:
+        env.api.put(i, ghsa_json(i, **WEAK))
+    for target in (ids[9], ids[19]):  # each the tenth request of a run, in every round
+        env.api.put(target, 404)
+        env.api.put_repo(R, target, repo_json(target, R))
+    for h in range(5, 13):
+        _record(env, ids)
+        run(env, h)
+    posted = sorted(e["advisory"]["id"].split(":")[0] for e in entries(env) if e["level"] == "high")
+    assert posted == [ids[9], ids[19]]
+
+
+@pytest.mark.parametrize("repo_answers", [False, True])
+def test_a_cve_first_candidate_asks_no_repository_and_keeps_its_retry(env, repo_answers):
+    """A candidate whose own id is a CVE and whose page is the vendor's GHSA, which the
+    database lacks. A repository reading could not count for it (the first id is the
+    CVE), so none is asked for, and the candidate is admitted again until the database
+    answers, whatever the repository would say."""
+    cve = "CVE-2026-0001"
+    env.api.put(G, 404)
+    if repo_answers:
+        env.api.put_repo(R, G, repo_json(G, R, cve=cve))
+    env.collector([finding(fid=cve, severity="moderate")])
+    run(env, 0)
+    assert env.api.calls == [GH_G] and entries(env) == []
+    assert [d["id"] for d in env.state()["deferred"]] == [cve]
+    env.api.put(G, ghsa_json(G, cve=cve))
+    run(env, 1)
+    assert [e["level"] for e in entries(env)] == ["high"] and not [u for u in env.api.calls if "/repos/" in u]

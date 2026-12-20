@@ -631,7 +631,7 @@ def lead(entry, scope, copy: Copy | None, rs, st: dict, read=None, turn: int = 0
     return held(entry, scope, found, rs, stop, infer=False), members, cves
 
 
-def outlived(entry, scope, copy: Copy | None, rs, st: dict, read=None, turn: int = 0) -> tuple[list, set]:
+def outlived(entry, scope, copy: Copy | None, rs, st: dict, read=None, turn: int = 0, member=None) -> tuple[list, set]:
     """([(member, level)], cves): the members that leave a thread whose first id supports
     less than they do (yd1y), each with the level its own advisory response supports
     for the thread's product, as this thread could carry it (``held``); and the CVEs
@@ -649,7 +649,9 @@ def outlived(entry, scope, copy: Copy | None, rs, st: dict, read=None, turn: int
     ``kept``): its own page assigns an id of the thread's, so it is no other advisory
     but an id of this one that the source does not tie. While any member stays the
     thread stays unknown, as before. ``turn``: ``loose``'s, so no member is unread for
-    good."""
+    good. ``member`` (m50q): the read of a member's own advisory, as the first id of the
+    root it would get (its vendor's repository entry where the database has none);
+    ``read`` when not given."""
     top = lead(entry, scope, copy, rs, st, read, turn)
     if top is None or read is None:
         return [], set()
@@ -658,7 +660,7 @@ def outlived(entry, scope, copy: Copy | None, rs, st: dict, read=None, turn: int
     kept = {lookup_id(i) for i in (getattr(entry, "split", None) or {}).get("kept", ())}
     out = []
     for i in members:
-        r = read(i) if i not in kept else None
+        r = (member or read)(i) if i not in kept else None
         if r is None:
             continue
         owns = [r.support[n] for n in names if n in r.support]
