@@ -77,8 +77,8 @@ under the ledger lock) and `send_pass` passes it to `remember`, which keeps it i
 the inventory file: for keys the inventory holds, the earliest value given.
 
 `remember` also keeps a map `published`: per key, the earliest publication date any block merged under
-the key has stated for its first id (`catalog.published(adv)`: the earliest `published_at` among the
-block's primary sources whose URL ends in the first id). A later block under the same key, with a later
+the key has stated (`catalog.published(adv)`: the earliest `published_at` among the block's primary
+sources, whatever their URL; a block that loses a merge to a later snapshot dates its key too). A later block under the same key, with a later
 date or none, never moves it. So the two inputs of the age decision are each the earliest the inventory
 has seen, and a notice judged old stays old whatever a later sighting states. Both maps are written
 only when they have an entry.
@@ -288,3 +288,8 @@ Five findings rated BLOCKER, nine SUBSTANTIVE.
 After the plan review (fresheyes, gpt-6.2-sol high, snapshot b7bd359) the design changed in four places,
 each marked above: the rotation, the `expires_at` condition, the held-notice check on every id, and the
 thread keeping the ids its reading names. The plan's own dispositions are at its end.
+
+After the code review (fresheyes, gpt-6.2-sol high, head 8a696444) five things changed, and the plan's
+end lists them: the inventory is one read of its file; a block that loses a merge still dates its key;
+every primary source's date counts, not only a URL ending in the first id; the advisory's own page is
+read first of a notice's sources; and the pass posts no root when the reading is too large for a claim.

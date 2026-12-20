@@ -6,8 +6,7 @@ chunk; `python3 -m pytest tests/poster -q` after each; `scripts/test-gate.sh` at
 ## Chunk A: the inventory keeps first sight and publication date (`aitools_alerts/poster/catalog.py`)
 
 - [ ] `published(adv) -> int | None`: the earliest `published_at` among the block's sources that are
-  primary (`schema.is_primary`) and whose URL path ends in the block's first id without its slug
-  (case-folded). The date is parsed as `main._epoch` parses it (the function moves to `inputs` as
+  primary (`schema.is_primary`), whatever their URL (changed by the code review). The date is parsed as `main._epoch` parses it (the function moves to `inputs` as
   `epoch`, and `main._epoch` becomes that name, so `catalog` does not import `main`).
 - [ ] `first_sights(held, waiting) -> dict`: per valid held notice, `min` of the `int` values `waiting`
   holds under `<scope>|<id casefolded>` for the block's id and aliases; no entry when it holds none.
@@ -126,3 +125,22 @@ Six findings rated BLOCKER, three SUBSTANTIVE, one COSMETIC.
 8. SUBSTANTIVE, a trailing slash in a source URL: handled (`rstrip("/")`), with a test.
 9. SUBSTANTIVE, the refused-send test stopped before the recovery: extended past the three days.
 10. COSMETIC, the changelog's 92pz clause: kept.
+
+## Review dispositions (code review, whole branch, fresheyes, gpt-6.2-sol high, head 8a696444)
+
+Six findings, all rated major and taken as BLOCKER; all fixed, none rebutted.
+
+1. `inventory()` read the file three times, so two passes' maps could mix: one read (`catalog._doc`); test.
+2. The publication date kept depended on the order two passes merged in: every valid block of a
+   snapshot dates its key, the losing one too; test of both orders and of a withdrawal.
+3. A date on a vendor page whose URL does not end in the id was ignored: every primary source's date
+   counts, the earliest kept; test.
+4. Two other sources before the advisory's page spent the two-page budget every turn: the page whose
+   URL ends in the first id is read first; test through `main.run`.
+5. A reading too large for a claim posted a root with none: the pass posts nothing then; test.
+6. Two tests passed with their guards removed (the same-model review found the same): both rewritten,
+   and each fails with its guard taken out.
+
+The same-model review (Stage 1) found no blocker; its cosmetic finding (one notice's failure costing the
+other its read) is fixed by catching per notice. No delta pass: the brief allows three review rounds
+and this was the third. The gate ran on the fixed head.

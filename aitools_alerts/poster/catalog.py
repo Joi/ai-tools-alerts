@@ -42,7 +42,6 @@ import json
 import sys
 import time
 from dataclasses import asdict
-from urllib.parse import urlsplit
 
 from aitools_alerts import schema
 from aitools_alerts.poster import candidates, compose, inputs, rules
@@ -122,14 +121,12 @@ def snapshot(led, held) -> dict[str, dict | None]:
 
 
 def published(adv: dict) -> int | None:
-    """ark8: when the advisory's own source says it was published: the earliest date
-    among the block's primary sources whose URL ends in its first id (a thread key's
-    slug dropped). None when no such source states one."""
-    m = candidates.THREAD_ID.fullmatch(adv.get("id") or "")
-    first = (m.group(1) if m else adv.get("id") or "").casefold()
+    """ark8: when the advisory's sources say it was published: the earliest date any
+    primary source of the block states, whatever its URL (a vendor's own page confirms
+    an advisory by its text, and a later source with a later date must not make it
+    young). The earliest is the side of posting nothing. None when none states one."""
     dates = [t for s in adv.get("sources") or () if isinstance(s, dict) and isinstance(s.get("url"), str)
              and schema.is_primary(s["url"])
-             and urlsplit(s["url"]).path.rstrip("/").rsplit("/", 1)[-1].casefold() == first
              and (t := inputs.epoch((s.get("published_at") or "").replace(" ", "T", 1))) is not None]
     return min(dates, default=None)
 
@@ -154,9 +151,16 @@ def inventory(path) -> tuple[dict, dict, dict]:
     inventory holds them; a key has a publication date from the map, else from its own
     block (a file written before the map). All empty for no file or one that does not
     read. Needs no lock (the module docstring)."""
-    known = {k: a for k, a in _read(path, "known").items() if _valid(a) is not None}
-    seen = {k: t for k, t in _read(path, "seen").items() if k in known and type(t) is int}
-    born = {k: t for k, t in _read(path, "published").items() if k in known and type(t) is int}
+    doc = _doc(path)  # one read: the three maps are one pass's, never two passes' mixed
+
+    def field(name):
+        return doc[name] if isinstance(doc.get(name), dict) else {}
+    if not isinstance(doc.get("known", {}), dict):
+        _say(f"{path.name} malformed; starting empty")
+        return {}, {}, {}
+    known = {k: a for k, a in field("known").items() if _valid(a) is not None}
+    seen = {k: t for k, t in field("seen").items() if k in known and type(t) is int}
+    born = {k: t for k, t in field("published").items() if k in known and type(t) is int}
     for k, a in known.items():
         if k not in born and (t := published(a)) is not None:
             born[k] = t
@@ -166,6 +170,16 @@ def inventory(path) -> tuple[dict, dict, dict]:
 def _read(path, field: str) -> dict:
     """The file's ``field`` map; a missing file is empty, a malformed one is empty with
     a line on stderr (the lane then sends again, which is harmless)."""
+    doc = _doc(path)
+    if not isinstance(doc.get(field, {}), dict):
+        _say(f"{path.name} malformed; starting empty")
+        return {}
+    return doc.get(field, {})
+
+
+def _doc(path) -> dict:
+    """The file's document, read once; empty for a missing file, and for an unreadable
+    or malformed one with a line on stderr."""
     try:
         doc = inputs.read_regular_json(path, MAX_FILE)
     except FileNotFoundError:
@@ -173,10 +187,10 @@ def _read(path, field: str) -> dict:
     except (OSError, ValueError, RecursionError) as e:
         _say(f"{path.name} unreadable ({type(e).__name__}); starting empty")
         return {}
-    if not (isinstance(doc, dict) and doc.get("v") == VERSION and isinstance(doc.get(field, {}), dict)):
+    if not (isinstance(doc, dict) and doc.get("v") == VERSION):
         _say(f"{path.name} malformed; starting empty")
         return {}
-    return doc.get(field, {})
+    return doc
 
 
 _last = 0
@@ -222,6 +236,8 @@ def remember(path, snap: dict, at: int = 0, seen: dict | None = None) -> int:
     for k, a in known.items():
         date(k, a)
     for k, a in snap.items():
+        if _valid(a) is not None:  # ark8: a block that loses to a later snapshot still dates its key,
+            date(k, a)  # so the date kept does not depend on the order two passes merge in
         if max(stamp.get(k, 0), gone.get(k, 0)) <= at:  # equal: the same snapshot merged again
             if a is None:  # nothing of it waits to be sent
                 known.pop(k, None)

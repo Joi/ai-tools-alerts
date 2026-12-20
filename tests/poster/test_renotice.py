@@ -139,10 +139,12 @@ def test_a_notice_still_held_waits_for_its_digest(env):
     env.collector([note()])
     run(env)
     st = env.state()
-    st.update(deferred=[], waiting={}, digest_date="2026-11-05")
+    keys = [k for h in st["held"] for k in main.Run._notice_keys(h["scope"], h["adv"])]
+    st.update(deferred=[], waiting={}, digested=keys, digest_date="2026-11-05")  # a marker too: held decides
     env.config.state.write_text(json.dumps(st))
     env.api.put(G, ghsa_json(G))
-    assert run(env, LATER).calls == [] and len(env.state()["held"]) == 1
+    reads = len(env.api.calls)
+    assert run(env, LATER).calls == [] and len(env.state()["held"]) == 1 and len(env.api.calls) == reads
 
 
 def test_a_notice_a_thread_carries_under_another_id_is_left_alone(env):
@@ -176,12 +178,16 @@ def test_a_retracted_id_is_never_raised(env, monkeypatch):
     quiet(env, before)
 
 
-def test_a_candidate_of_the_run_keeps_the_pass_off_its_notice(env):
+def test_a_candidate_of_the_run_keeps_the_pass_off_its_notice(env, monkeypatch):
+    """The collector sends the finding again and the ordinary path plans nothing for it
+    (here it is made to): the pass still leaves the notice to that path."""
     listed(env)
     env.api.put(G, ghsa_json(G))
-    env.collector([note()])  # the collector sends the finding again: the ordinary path's, by its own rules
-    relay = run(env, LATER)
-    assert env.api.calls.count(GH + G) == 2  # admission's two reads; the pass made none
+    env.collector([note()])
+    monkeypatch.setattr(main.Run, "one", lambda self, c, scope: None)
+    assert feed(run(env, LATER)) == []
+    env.collector([])  # the control: with no candidate of the run, the same state posts the root
+    assert [b.level for b in feed(run(env, LATER + HOUR))] == ["high"]
 
 
 # ---------------------------------------------------------------- first sight
@@ -360,7 +366,9 @@ def test_a_later_block_with_a_later_date_never_makes_an_old_notice_young(tmp_pat
     for at, later in ((2, block("2026-11-04T00:00:00Z", T0 + DAY)), (3, block(None, T0 + 2 * DAY))):
         catalog.remember(path, {KEY: later}, at, {KEY: T0 + DAY})
         assert catalog.inventory(path) == ({KEY: later}, {KEY: T0}, {KEY: born})
-    assert catalog.published({**old, "sources": [{"url": REPO + "GHSA-mnop-qrst-uvwx", "published_at": "2026-10-01"}]}) is None
+    # a source under another URL dates the advisory too: a vendor's page confirms it by its text
+    assert catalog.published({**old, "sources": [{"url": REPO + G, "published_at": "2026-11-04"},
+                                                 {"url": REPO + "GHSA-mnop-qrst-uvwx", "published_at": "2026-10-01T00:00:00Z"}]}) == born
 
 
 def test_two_notices_whose_readings_name_one_cve_post_one_root(env):
@@ -395,3 +403,53 @@ def test_a_file_from_before_the_maps_keeps_its_blocks_date(tmp_path):
     inputs.write_json(path, {"v": 1, "known": {KEY: old}, "at": {KEY: 1}})
     catalog.remember(path, {KEY: block("2026-11-04T00:00:00Z")}, 2)
     assert catalog.inventory(path)[2] == {KEY: catalog.published(old)}
+
+
+def test_the_date_kept_does_not_depend_on_the_order_two_passes_merge_in(tmp_path):
+    def block(when, posted):
+        return {"id": G, "aliases": [], "level": "notice", "advisory_severity": None, "title": "t",
+                "products": [{"name": "Claude Code", "ecosystem": "claude-code", "affected": None, "fixed": None}],
+                "actions": [], "sources": [{"url": REPO + G, "published_at": when}],
+                "posted_by": "relay-bot", "posted_at": posted, "expires_at": None}
+    old, new = block("2026-10-01T00:00:00Z", T0), block("2026-11-04T00:00:00Z", T0 + DAY)
+    got = []
+    for n, order in enumerate((((old, 1), (new, 2)), ((new, 2), (old, 1)))):
+        path = tmp_path / f"known{n}.json"
+        for b, at in order:
+            catalog.remember(path, {KEY: b}, at)
+        got.append(catalog.inventory(path))
+    assert got[0] == got[1] == ({KEY: new}, {}, {KEY: catalog.published(old)})
+    path = tmp_path / "gone.json"  # a withdrawal still wins over an older snapshot merged after it
+    catalog.remember(path, {KEY: None}, 2)
+    catalog.remember(path, {KEY: old}, 1)
+    assert catalog.inventory(path) == ({}, {}, {})
+
+
+def test_the_inventory_is_one_read_of_the_file(tmp_path, monkeypatch):
+    path = tmp_path / "known.json"
+    inputs.write_json(path, {"v": 1, "known": {}, "at": {}})
+    reads, real = [], inputs.read_regular_json
+    monkeypatch.setattr(inputs, "read_regular_json", lambda *a: reads.append(a) or real(*a))
+    assert catalog.inventory(path) == ({}, {}, {}) and len(reads) == 1
+
+
+def test_the_advisorys_own_page_is_read_first_of_a_notices_sources(env):
+    """Two other sources stand before the advisory's page; two pages are read a notice."""
+    listed(env)
+    doc = inventory(env)
+    others = [{"url": REPO + i, "published_at": None} for i in ("GHSA-mnop-qrst-uvwx", "GHSA-qqqq-rrrr-ssss")]
+    doc["known"][KEY]["sources"] = others + doc["known"][KEY]["sources"]
+    schema.validate(doc["known"][KEY])
+    env.config.catalog_known.write_text(json.dumps(doc))
+    for o in others:
+        env.pages.put(o["url"], "", 500)
+    env.api.put(G, ghsa_json(G))
+    assert [b.level for b in feed(run(env, LATER))] == ["high"]
+
+
+def test_a_reading_too_large_for_a_claim_posts_no_root_from_the_pass(env):
+    before = listed(env)
+    many = [("npm", "@anthropic-ai/claude-code", "< 2.1.0", "2.1.0"),
+            *(("npm", f"some-other-package-number-{n:03d}", "< 1.0.0", "1.0.0") for n in range(40))]
+    env.api.put(G, ghsa_json(G, packages=many))
+    quiet(env, before)

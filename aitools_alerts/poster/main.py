@@ -3052,7 +3052,12 @@ class Run:
             return
         k = self.now // 3600 % len(todo)
         for scope, adv, first in (todo[k:] + todo[:k])[:RENOTICE]:
-            self._renotice(scope, adv, first)
+            try:
+                self._renotice(scope, adv, first)
+            except (_Stop, LedgerError):
+                raise
+            except Exception as e:  # noqa: BLE001 - one notice's failure never costs the other its read
+                _say(f"{compose.public_form(adv['id'])}: not rated again: {type(e).__name__}")
 
     def _free(self, scope, ids) -> bool:
         """ark8: nothing else holds an advisory with ``ids``: no id is retracted, no thread
@@ -3100,7 +3105,10 @@ class Run:
         if got is None or got.source != "ghsa" \
                 or RANK.get(ruleset.load().level([("ghsa", got.fields)], scope.name), 0) == 0:
             return
-        c = self._pointer(adv["id"], scope, adv["sources"])
+        # The advisory's own page first: a notice can hold other sources before it, and
+        # the pages read for it are RENOTICE_PAGES.
+        own = sorted(adv["sources"], key=lambda s: urlsplit(s["url"]).path.rstrip("/").rsplit("/", 1)[-1].casefold() != first.casefold())
+        c = self._pointer(adv["id"], scope, own)
         if c is None:
             return
         new: dict = {}  # this notice's own pages: the run's MAX_RUN_PAGES and its cache are admission's
@@ -3132,6 +3140,8 @@ class Run:
         ids += [n for n in got.names if n.casefold() not in _fold(ids)]
         if RANK[level] == 0 or not self._free(scope, ids):
             return
+        if ROOT_CLAIMS and rules.claim_text(list(rules._readings(a)), [a.id, *a.aliases], scope.name, self.now) is None:
+            return  # a root of this pass rests on fields alone: with no claim a member could check, none is posted
         try:
             items = self._root_items(a, scope, level, reason, ids, "notice")  # its floor: no prose stands under it
         except ValueError:
