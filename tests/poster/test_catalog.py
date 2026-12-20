@@ -311,10 +311,10 @@ def test_no_catalog_file_is_touched_under_the_ledger_lock(env, monkeypatch):
     seen = []
     real = catalog.remember
 
-    def remember(path, snap, at=0):
+    def remember(path, snap, at=0, first=None):
         with Ledger(env.config.ledger):  # free: the run has released it
             seen.append(path.name)
-        return real(path, snap, at)
+        return real(path, snap, at, first)
     monkeypatch.setattr(catalog, "remember", remember)
     code, _, _ = run(env)
     assert code == 0 and seen == [env.config.catalog_known.name]
