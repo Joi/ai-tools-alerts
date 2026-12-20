@@ -24,6 +24,28 @@ For members: copy the hook, the skill and the snippet again to get the note and 
 
 Not in this release: a signed checkpoint for the catalog, and a source check for catalog-only matches.
 
+The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
+
+What was wrong. A refusal was remembered as the thread's id alone, with no level and no time.
+
+- A confirmation still in the cache from before the refusal could end it: two channel copies of a thread share one cached result, and a result counted as fresh by its age, not by whether it was read before or after the support that refused the lowering.
+- A lowering the source agreed with (critical to high, source at high) ended the memory, so a later lowering to notice ran its 72 hours behind failing reads with nothing held against it.
+- The 72 hours could be over in the command that ended a refusal, on a machine that had been off and still held an old checkpoint.
+- Support read for the alert as it shows once lowered did not refuse the lowering; only the lowering's own question did.
+- A refusal read by a command that held no checkpoint was printed and not remembered.
+
+What changed.
+
+- `unverified.json` gains `refusals`: per thread, the highest level a source supported and the time of the newest read that showed support. Neither moves back while support is read.
+- While that level is above what a lowering brings the thread to, the lowering does not apply: no wait runs, and no cached answer applies it either, whatever its age.
+- The memory comes down only on a read made after it, to the level that read allowed, and only under a checkpoint issued no earlier than the read. The 72 hours of the reply start at that checkpoint.
+- While a refusal is remembered the sources stay asked about the thread as it would show once lowered, so the refusal ends on a read and not on a result that dropped out of the cache.
+- A record of 0.8.6 or earlier that holds a thread's id as refused is read as refusing every lowering of that thread until a later read allows one.
+
+A downgrade. A reader of 0.8.6 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
+
+Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
+
 ## 0.8.6 — 2026-12-20
 
 A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
@@ -42,28 +64,6 @@ What does not change. Absence of evidence lowers nothing: a repository that answ
 The ruleset pin. The committed certificate pins version 3 with `min_version` 3. A CLI of this release has version 5, above the pin, as 0.8.5 had version 4: it is not out of date. Claims the poster signs name ruleset 5; an older CLI cannot check them and shows a raise that rests on one as not verified from its machine. When the root next signs a certificate, a pin of version 5 with this release's digest and `min_version` 3 keeps every older CLI judging.
 
 Not in this release: rating again a notice that a digest has already listed (ai-tools-alerts#m50q's follow-up issue), and a repository reading for a thread whose first id is a CVE (ai-tools-alerts#92pz).
-
-The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
-
-What was wrong. A refusal was remembered as the thread's id alone, with no level and no time.
-
-- A confirmation still in the cache from before the refusal could end it: two channel copies of a thread share one cached result, and a result counted as fresh by its age, not by whether it was read before or after the support that refused the lowering.
-- A lowering the source agreed with (critical to high, source at high) ended the memory, so a later lowering to notice ran its 72 hours behind failing reads with nothing held against it.
-- The 72 hours could be over in the command that ended a refusal, on a machine that had been off and still held an old checkpoint.
-- Support read for the alert as it shows once lowered did not refuse the lowering; only the lowering's own question did.
-- A refusal read by a command that held no checkpoint was printed and not remembered.
-
-What changed.
-
-- `unverified.json` gains `refusals`: per thread, the highest level a source supported and the time of the newest read that showed support. Neither moves back while support is read.
-- While that level is above what a lowering brings the thread to, the lowering does not apply: no wait runs, and no cached answer applies it either, whatever its age.
-- The memory comes down only on a read made after it, to the level that read allowed, and only under a checkpoint issued no earlier than the read. The 72 hours of the reply start at that checkpoint.
-- While a refusal is remembered the sources stay asked about the thread as it would show once lowered, so the refusal ends on a read and not on a result that dropped out of the cache.
-- A record of 0.8.5 that holds a thread's id as refused is read as refusing every lowering of that thread until a later read allows one.
-
-A downgrade. A reader of 0.8.5 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
-
-Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
 
 ## 0.8.5 — 2026-12-14
 
