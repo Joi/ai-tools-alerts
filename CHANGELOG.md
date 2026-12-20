@@ -11,8 +11,9 @@ What changed.
 - For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, in the check's second pass, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when the pass's five requests can ask every repository for each.
 - The entry ties its advisory to the alert when its own `cve_id`, or a CVE among its `identifiers`, is the alert's first id. The alert's alias list alone ties nothing, as before.
 - Support only. The check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database.
-- When the repository could not be asked, or gave no answer, a result that is not confirmed is unread, so the alert is read again in the next run, not a day later.
-- The second pass now starts at a place that reaches every alert in turn. It moved five places an hour, which with five or ten waiting alerts was the same place every hour.
+- When the repository could not be asked, or gave no answer, a result that is not confirmed is unread, so the alert is read again in the next run, not a day later. That holds for a contradiction too: while the repository that could tie the alias is silent, "nothing supports this" is not known and is not reported. A repository that never answers keeps such an alert unread, as it already does for an alert that leads with the GHSA id.
+- The second pass takes the waiting alerts in an order drawn for each hour from the hour and the alert's key, so each comes first in some hour whichever alerts wait beside it. It started five places further on each hour, which with five waiting alerts was the same place every hour. This order applies to alerts that lead with a GHSA id too.
+- A vendor's entry that lists more than 50 CVE ids ties nothing; beside a GHSA first id it is read as before.
 
 What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
 

@@ -760,3 +760,75 @@ def test_the_entry_stands_for_an_alias_the_database_tied_and_now_lacks(tmp_path)
     n.set(rurl(CC_REPO, G1), repo_adv(cve=CVE))
     go(tmp_path, [a, b], n, now=NOW + 7200)
     assert one(tmp_path, b) == ("confirmed", "match")
+
+
+# ------------------------------------------------------------------ pyfd review: what the first review round found
+
+def test_more_cves_than_a_record_may_name_tie_nothing_and_refuse_no_reading(tmp_path):
+    """The entry's CVE fields are optional beside a GHSA first id (19tb): 51 of them, or
+    one repeated 51 times, leave that reading what it was. Beside a CVE first id 51
+    different CVEs tie nothing; one CVE repeated is one CVE."""
+    many_cves = [{"type": "CVE", "value": f"CVE-2026-{20000 + i}"} for i in range(51)]
+    same = [{"type": "CVE", "value": CVE}] * 51
+    for i, ids in enumerate([many_cves, same]):
+        (tmp_path / f"g{i}").mkdir()
+        a = adv()
+        go(tmp_path / f"g{i}", [a], net((rurl(CC_REPO, G1), repo_adv(identifiers=ids))))
+        assert one(tmp_path / f"g{i}", a) == ("confirmed", "match")
+    for i, (ids, want) in enumerate([(many_cves + [{"type": "CVE", "value": CVE}], ("unknown", "unauthoritative")),
+                                     (same, ("confirmed", "match"))]):
+        (tmp_path / f"c{i}").mkdir()
+        a = cve_thread()
+        go(tmp_path / f"c{i}", [a], net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), repo_adv(identifiers=ids))))
+        assert one(tmp_path / f"c{i}", a) == want
+
+
+@pytest.mark.parametrize("answer", [500, 301, TimeoutError()])
+def test_a_contradiction_waits_for_the_entry_that_could_end_it(tmp_path, answer):
+    """Decided, and the same as a GHSA first id (19tb): while the repository that could tie
+    the alias gives no answer, "nothing supports this" is not known, so it is not said.
+    The thread is unread and asked again each run; the repository's answer settles it."""
+    a = cve_thread(level="notice")
+    n = net((verify.KEV_URL, kev((CVE, "Cisco", "IOS XE"))), (rurl(CC_REPO, G1), answer))
+    go(tmp_path, [a], n)
+    assert one(tmp_path, a) == ("unknown", "unread")
+    n.set(rurl(CC_REPO, G1), 404)
+    go(tmp_path, [a], n, now=NOW + 3600)
+    assert one(tmp_path, a) == ("contradicted", "unsupported")
+
+
+def test_an_answer_the_run_already_has_is_used_after_its_seconds_are_over(tmp_path):
+    """Two states of one thread share the alias and the repository. The first is answered
+    404 as the seconds run out; the second makes no request, and has that answer: its
+    result is the database's, not unread."""
+    a, b = cve_thread(title="one"), cve_thread(title="two", level="notice")
+    found = set()
+    for part in (4, 5, 6, 7, 8, 9, 10, 12):
+        d = tmp_path / str(part)
+        d.mkdir()
+        n = net((verify.KEV_URL, kev()), (rurl(CC_REPO, G1), 404))
+        go(d, [a, b], n, clock=Clock(verify.RUN_SECONDS / part))
+        if len(repo_calls(n)) == 1:
+            found.add(part)
+            assert "unread" not in (one(d, a)[1], one(d, b)[1])
+    assert found
+
+
+def test_a_thread_comes_first_whichever_threads_wait_beside_it(tmp_path):
+    """The threads that wait change from run to run. ``always`` takes four of the five
+    requests every hour and is never answered; ``sometimes`` is there on odd hours only and
+    needs two, so it is read only in an hour it comes first. A start counted from the
+    number waiting can give it the second place every time it waits; a place drawn for
+    each hour cannot."""
+    g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "234"]
+    always = adv(id="CVE-2026-9100", aliases=g[:2], level="notice", products=("Docker",), title="always")
+    filler = adv(id="CVE-2026-9101", aliases=g[:2], level="notice", products=("Docker",), title="filler")
+    sometimes = adv(id="CVE-2026-9102", aliases=g[2:], level="notice", products=("Docker",), title="sometimes")
+    n = net((verify.KEV_URL, kev()))
+    for i in g[:2]:
+        n.set(rurl("docker/cli", i), TimeoutError()).set(rurl("moby/moby", i), TimeoutError())
+    n.set(rurl("moby/moby", g[2]), repo_adv(g[2], repo="moby/moby", pkgs=(("go", "github.com/moby/moby"),),
+                                             cve="CVE-2026-9102"))
+    for hour in range(24):
+        go(tmp_path, [always, sometimes] if hour % 2 else [always, filler], n, now=NOW + 3600 * hour)
+    assert one(tmp_path, sometimes, "Docker") == ("confirmed", "match")

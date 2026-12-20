@@ -17,8 +17,8 @@ Pass 1 [plan]: 7B/0S/0C/0R · fixed -/- · velocity = (—→7, escalation no)
 plan passes: 1 (fresheyes, gpt-6.2-sol high, verdict FAILED)
 
 ## Chunks
-- [ ] A: the member's check asks the vendor's repository for an alias beside a CVE first id
-- [ ] D (the member's part): README, changelog, the module docstring
+- [x] A: the member's check asks the vendor's repository for an alias beside a CVE first id
+- [x] D (the member's part): README, changelog, the module docstring
 
 ## Notes
 - One spec and one plan serve this issue and ai-tools-alerts#92pz: they were written and reviewed for item 2 whole, before the split. Their review dispositions are at the end of each file.
@@ -26,3 +26,12 @@ plan passes: 1 (fresheyes, gpt-6.2-sol high, verdict FAILED)
 - Spec review: nine findings rated major, eight fixed in the spec and the code, one rebutted (the eight aliases a machine counts for a CVE are nx25's rule and hold today for an alias the database ties). Plan review: seven findings rated blocking, all fixed; the second half of the first (a member whose read of CISA's file fails) is today's `unread` for every CVE-first thread and is not the poster's to answer. Nothing with impact is left unfixed, so the rung stays medium.
 - Skip-temptation: none.
 - Departure from the pipeline, recorded: Step 3 names Agency for execution, and its tools were available. The code was built inline by this session, test first, while the spec and plan reviews ran, and Agency was not used. Stage 1 review is a fresh subagent and Stage 2 the independent model, as the rung requires.
+- Code review, whole branch at 86f97b03b42b44ad78b4c4acb29b1647c40fac6b (Stage 1 subagent and fresheyes gpt-6.2-sol high, FRESHEYES_DONE REASON=-): `Pass 1 [code:pyfd-member]: 2B/4S/3C/0R · fixed -/- · velocity = (—→9, escalation no)`.
+  - BLOCKER, turn order starves a thread when the waiting list changes: fixed. The order is a hash of the hour and the thread's key; test_a_thread_comes_first_whichever_threads_wait_beside_it.
+  - BLOCKER, a once-tied alias with no record keeps the read incomplete beside another alias's supporting entry: rebutted here as nx25's standing rule, and carried to ai-tools-alerts#92pz, where the poster must not raise in that case.
+  - SUBSTANTIVE, more than 50 CVE ids refused a GHSA-first reading: fixed (`_repo_names` dedupes and returns none past MAX_NAMES).
+  - SUBSTANTIVE, the deadline marked an already answered (id, repository) open: fixed (`vendor(ask=False)` uses the run's answer).
+  - SUBSTANTIVE, a contradiction becomes unread while the repository is silent: rebutted as intended, pinned by a test, stated in the changelog.
+  - SUBSTANTIVE, commit message of aaf8618: the fix commit and the pull request state the scheduling change and the retry.
+  - COSMETIC: changelog wording of the old rotation corrected; the other two left.
+- Delta: one pass, `--since 86f97b03b42b44ad78b4c4acb29b1647c40fac6b` with the rebuttals above, because a BLOCKER fix changed behaviour.
