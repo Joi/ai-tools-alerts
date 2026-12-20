@@ -1,23 +1,6 @@
 # Changelog
 
-## 0.8.6 — 2026-12-20
-
-A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
-
-What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository: Cursor's (the "other" ecosystem) for good, and any vendor's for the days before GitHub reviews it. A member's check has read the vendor's repository entry for such an id since 0.8.0 (ai-tools-alerts#19tb). The poster did not, so it had no structured reading, and a level a reading of prose could not give stayed a notice. Three catalog notices state high upstream: Hermes GHSA-8hwc-9vw4-p6q9 (the database answered 404 until GitHub reviewed it on day 8; admission retries for 7), Cursor GHSA-9c7f-cw7v-hw39 (no database entry; its weakness, CWE-347, was in no channel row) and Hermes CVE-2026-153026 (its first id is a CVE, for which neither side reads a repository).
-
-What changed.
-
-- The poster reads `api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>` when the database answers 404 for a GHSA id that is the first id of a post, at admission and in the hourly recompute. The repositories are those `spec/scope.json` lists as an advisory location of the product, at most three, never one a page or an event names. The reading is built by the member's own function, so the poster signs no claim a member's check computes differently. Any answer of the database but a 404 asks no repository. A repository request counts in the same ten requests a lane makes a run, so an id the database lacks costs two (up to four for a product with three repositories): a lane of such threads reads five a run where it read ten, fewer when the entry is in a product's second or third repository, and each is read less often. An id whose share ends between the database's 404 and its repository is asked first in the next run.
-- A repository reading counts only for the first id of a post. A reading of another id that only a repository has is not tied to a thread: a member's check reads every other id from the database.
-- An id that two products' pages confirm is read for both products in its own turn.
-- Ruleset version 5: the two channel rows for a patched weakness (the vendor's own advisory, and one GitHub reviewed) add CWE-88 (argument injection), CWE-347 (a signature not verified), CWE-426 (an untrusted search path) and CWE-494 (a download with no integrity check). Each lets code of an attacker's choice run with the user's privileges, and the member's action is the upgrade the row already requires. Weighed and not added: CWE-352, CWE-829, CWE-15, CWE-200, CWE-306, CWE-346. The rows for catalog and out products are unchanged.
-
-What does not change. Absence of evidence lowers nothing: a repository that answers 404, 5xx or not at all is an unknown read and starts no wait. A lowering needs what it needed (ai-tools-alerts#ny5g): 24 hours of whole reads that state less, a quiet thread, a closed breaker, and never below what the vendor's page gave. Beside a repository reading the poster still counts a thread's published CVE aliases as ids it could not judge, so such a thread is raised by the recompute and never lowered by it. An advisory more than seven days old when the poster first sees it posts no root (ai-tools-alerts#0dvh): Cursor GHSA-9c7f-cw7v-hw39, first seen eleven days after its publication, stays a notice.
-
-The ruleset pin. The committed certificate pins version 3 with `min_version` 3. A CLI of this release has version 5, above the pin, as 0.8.5 had version 4: it is not out of date. Claims the poster signs name ruleset 5; an older CLI cannot check them and shows a raise that rests on one as not verified from its machine. When the root next signs a certificate, a pin of version 5 with this release's digest and `min_version` 3 keeps every older CLI judging.
-
-Not in this release: rating again a notice that a digest has already listed (ai-tools-alerts#m50q's follow-up issue), and a repository reading for a thread whose first id is a CVE (ai-tools-alerts#92pz).
+## Unreleased
 
 The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
 
@@ -40,6 +23,25 @@ What changed.
 A downgrade. A reader of 0.8.5 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
 
 Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
+
+## 0.8.6 — 2026-12-20
+
+A vendor's own repository advisory sets a level on both sides, and four more weaknesses rate high for a channel product (ai-tools-alerts#m50q). The ruleset is version 5. No wire format, schema version, manifest, ledger or state file change. A rollback is installing 0.8.5.
+
+What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository: Cursor's (the "other" ecosystem) for good, and any vendor's for the days before GitHub reviews it. A member's check has read the vendor's repository entry for such an id since 0.8.0 (ai-tools-alerts#19tb). The poster did not, so it had no structured reading, and a level a reading of prose could not give stayed a notice. Three catalog notices state high upstream: Hermes GHSA-8hwc-9vw4-p6q9 (the database answered 404 until GitHub reviewed it on day 8; admission retries for 7), Cursor GHSA-9c7f-cw7v-hw39 (no database entry; its weakness, CWE-347, was in no channel row) and Hermes CVE-2026-153026 (its first id is a CVE, for which neither side reads a repository).
+
+What changed.
+
+- The poster reads `api.github.com/repos/<owner>/<repo>/security-advisories/<GHSA id>` when the database answers 404 for a GHSA id that is the first id of a post, at admission and in the hourly recompute. The repositories are those `spec/scope.json` lists as an advisory location of the product, at most three, never one a page or an event names. The reading is built by the member's own function, so the poster signs no claim a member's check computes differently. Any answer of the database but a 404 asks no repository. A repository request counts in the same ten requests a lane makes a run, so an id the database lacks costs two (up to four for a product with three repositories): a lane of such threads reads five a run where it read ten, fewer when the entry is in a product's second or third repository, and each is read less often. An id whose share ends between the database's 404 and its repository is asked first in the next run.
+- A repository reading counts only for the first id of a post. A reading of another id that only a repository has is not tied to a thread: a member's check reads every other id from the database.
+- An id that two products' pages confirm is read for both products in its own turn.
+- Ruleset version 5: the two channel rows for a patched weakness (the vendor's own advisory, and one GitHub reviewed) add CWE-88 (argument injection), CWE-347 (a signature not verified), CWE-426 (an untrusted search path) and CWE-494 (a download with no integrity check). Each lets code of an attacker's choice run with the user's privileges, and the member's action is the upgrade the row already requires. Weighed and not added: CWE-352, CWE-829, CWE-15, CWE-200, CWE-306, CWE-346. The rows for catalog and out products are unchanged.
+
+What does not change. Absence of evidence lowers nothing: a repository that answers 404, 5xx or not at all is an unknown read and starts no wait. A lowering needs what it needed (ai-tools-alerts#ny5g): 24 hours of whole reads that state less, a quiet thread, a closed breaker, and never below what the vendor's page gave. Beside a repository reading the poster still counts a thread's published CVE aliases as ids it could not judge, so such a thread is raised by the recompute and never lowered by it. An advisory more than seven days old when the poster first sees it posts no root (ai-tools-alerts#0dvh): Cursor GHSA-9c7f-cw7v-hw39, first seen eleven days after its publication, stays a notice.
+
+The ruleset pin. The committed certificate pins version 3 with `min_version` 3. A CLI of this release has version 5, above the pin, as 0.8.5 had version 4: it is not out of date. Claims the poster signs name ruleset 5; an older CLI cannot check them and shows a raise that rests on one as not verified from its machine. When the root next signs a certificate, a pin of version 5 with this release's digest and `min_version` 3 keeps every older CLI judging.
+
+Not in this release: rating again a notice that a digest has already listed (ai-tools-alerts#m50q's follow-up issue), and a repository reading for a thread whose first id is a CVE (ai-tools-alerts#92pz).
 
 ## 0.8.5 — 2026-12-14
 
