@@ -1,10 +1,8 @@
 # Changelog
 
-## 0.8.8 — 2026-12-20
+## Unreleased
 
-Two changes, released together: the poster rates a notice a digest has listed again from its source's fields (ai-tools-alerts#ark8), and the CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). Install the poster for the first and the CLI for the second; the mirror exporter differs from 0.8.7 only in the release its page names. No wire format, schema version, ruleset, manifest or ledger change. A rollback is installing 0.8.7, which ignores the two new files on members' machines and the two new maps in the poster's catalog inventory.
-
-A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.7.
+A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.8.
 
 What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check reads the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not: an alias counted only when the database's own entry named the CVE. So the poster could set no level on such an entry that a member's check could read, and Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
 
@@ -18,6 +16,10 @@ What changed.
 - A vendor's entry that lists more than 50 CVE ids ties nothing; beside a GHSA first id it is read as before.
 
 What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
+
+## 0.8.8 — 2026-12-20
+
+Two changes, released together: the poster rates a notice a digest has listed again from its source's fields (ai-tools-alerts#ark8), and the CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). Install the poster for the first and the CLI for the second; the mirror exporter differs from 0.8.7 only in the release its page names. No wire format, schema version, ruleset, manifest or ledger change. A rollback is installing 0.8.7, which ignores the two new files on members' machines and the two new maps in the poster's catalog inventory.
 
 A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.7.
 
