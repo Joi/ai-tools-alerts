@@ -1186,23 +1186,46 @@ def test_the_entry_counts_only_while_every_other_alias_has_a_record(other, count
     assert (got[0], marks) == (("high", {"vendor"}) if counts else (ruleset.NONE, set()))
 
 
-@pytest.mark.parametrize("other, counts", [(404, False), (503, False), ("record", True)])
-def test_an_alias_the_thread_holds_unpublished_must_have_a_record_too(other, counts):
+def test_no_raise_rests_on_the_entry_while_the_thread_holds_an_unpublished_alias():
     """The thread publishes G and holds G2, learned by a run that posted nothing. A raise
-    lists G2, and a member's check then reads it: the vendor's entry for G counts only
-    while G2 has a record. Without G2 held, the entry counts."""
+    would list G2, which this rating did not read, so the entry raises nothing. It still
+    confirms the level already published, so a renewal is not lost. With G2 published, or
+    not held, the thread is raised."""
     from dataclasses import replace
-    api = Api(**{G: 404, G2: ghsa_json(G2, cwes=()) if other == "record" else other})
+    read = cve_read(repo_json(G, R, cve=CVE))[0]
+    plain_e, holding = thread((CVE, G), level="notice"), replace(thread((CVE, G), level="notice"), aliases=[CVE, G, G2])
+    assert recompute.unpublished(plain_e) == [] and recompute.unpublished(holding) == [G2]
+    assert recompute.unpublished(plain_e, [CVE, G, G2, "LEAD-162d5e0f15f7"]) == [G2]
+    for e, want in ((plain_e, ("raise", "high")), (holding, None)):
+        st, info = recompute.new_state(), {}
+        copy = kc(catalog("v"), "ok", st, 0)
+        assert recompute.judge(e, CLAUDE, copy, RS, st, 0, read, info) == want and st["dwell"] == {}
+        assert recompute.raised(e, CLAUDE, copy, RS, read) == (want[1] if want else None)
+        assert info["readings"]  # counted either way: what is published is confirmed
+    at_high = replace(thread((CVE, G)), aliases=[CVE, G, G2])
+    st, info = recompute.new_state(), {}
+    assert recompute.judge(at_high, CLAUDE, kc(catalog("v"), "ok", st, 0), RS, st, 0, read, info) is None
+    assert info["readings"] and st["dwell"] == {}  # held and renewed at its level
+
+
+def test_a_candidate_that_brings_a_new_alias_rates_nothing_on_the_entry():
+    """``Run._tied``: the thread publishes G; a candidate carries G and G2. Its post would
+    list G2, so G's entry counts for nothing in this rating. Without G2 it counts."""
+    from dataclasses import make_dataclass
+    from types import SimpleNamespace
+    from aitools_alerts.poster import main
+    api = Api(**{G: 404})
     api.put_repo(R, G, repo_json(G, R, cve=CVE))
-    api.put_repo(R, G2, 404)
     reader = sources.Reader(api)
-    for held, want in (([CVE, G, G2], counts), ([CVE, G], True)):
-        e = replace(thread((CVE, G)), aliases=held)
-        asks = verify.repo_asks(CVE, recompute.held_aliases(e), (R,))
-        got, marks, _ = marked(e, lambda i: reader.read(i, "rest", (R,) if i in asks else ()))
-        assert (got[0], marks) == (("high", {"vendor"}) if want else (ruleset.NONE, set()))
-    four = replace(thread((CVE, G)), aliases=[CVE, G, G2, "GHSA-3333-3333-3333", "GHSA-4444-4444-4444"])
-    assert verify.repo_asks(CVE, recompute.held_aliases(four), (R,)) == ()  # past what a member reads: none is asked
+    got = reader.read(G, "rest", (R,))
+    me = SimpleNamespace(_repos=lambda name: (R,), api=reader,
+                         _admit_read=lambda i, repos=(): reader.read(i, "rest", repos))
+    reading = ("ghsa", json.dumps(got.fields, sort_keys=True))
+    Cand = make_dataclass("Cand", ["id", "aliases", "readings"])
+    for aliases, kept in (((G,), 1), ((G, G2), 0)):
+        c = Cand(CVE, aliases, (reading,))
+        out = main.Run._tied(me, c, thread((CVE, G)), CLAUDE)
+        assert len(out.readings) == kept
 
 
 def test_a_patched_entry_ends_stop_using_though_another_alias_ties_nothing():
@@ -1223,21 +1246,23 @@ def test_a_patched_entry_ends_stop_using_though_another_alias_ties_nothing():
         assert recompute.raised(e, CLAUDE, copy, RS, read) is None
 
 
-def test_admission_asks_a_repository_only_for_an_id_the_shared_rule_gives():
-    """``_first_repos``: beside a CVE candidate the page's GHSA id is asked of the
-    repositories only when ``verify.repo_asks`` gives it for the candidate's aliases."""
+def test_admission_asks_a_repository_for_the_one_id_the_page_confirmed():
+    """``_first_repos``: beside a CVE candidate the page's GHSA id is asked of the product's
+    repositories, by the shared rule's bounds for one id. The candidate's other aliases are
+    the collector's word, dropped before a post, and decide nothing here."""
     from types import SimpleNamespace
     from aitools_alerts.poster import main
     scope = SimpleNamespace(name="Docker")
     two = ("docker/cli", "moby/moby")
-    me = SimpleNamespace(_repos=lambda name: two)
     g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "2345"]
 
-    def asked(aliases, i):
+    def asked(aliases, i, repos=two):
+        me = SimpleNamespace(_repos=lambda name: repos)
         return main.Run._first_repos(me, SimpleNamespace(id=CVE, aliases=tuple(aliases)), scope, i)
     assert asked([g[0]], g[0]) == two and asked([], g[0]) == two and asked([g[0]], CVE) == two
-    assert asked(g[:3], g[0]) == () and asked(g[:2], g[2]) == ()  # three aliases at two repositories: six requests
-    assert asked([g[0]], "CVE-2026-0002") == ()
+    assert asked(g, g[0]) == two  # three aliases it did not confirm take no place
+    assert asked([g[0]], "CVE-2026-0002") == () and asked([g[0]], "MAL-2026-1") == ()
+    assert asked([g[0]], g[0], ()) == ()
 
 
 def member_cve(env, entry):

@@ -304,15 +304,18 @@ def published_aliases(entry) -> list:
     return [x for x in (lookup_id(a) for a in entry.advisory.get("aliases") or ()) if x is not None]
 
 
-def held_aliases(entry) -> list:
-    """92pz: the thread's published aliases, then the ids it holds and has not published
-    (learned by a run that posted nothing, 8ke5), as lookups write them. The thread's
-    next post lists them all, so this is what a member's check reads after a raise: which
-    ids a repository is asked for beside a CVE first id (``verify.repo_asks``) is decided
-    on this list, and a vendor's entry counts only while each has a record."""
-    first, out = lookup_id(entry.advisory.get("id")), published_aliases(entry)
-    for x in map(lookup_id, getattr(entry, "aliases", None) or ()):
-        if x is not None and x != first and x not in out:
+def unpublished(entry, more=()) -> list:
+    """92pz: the advisory ids the thread holds and has not published (learned by a run
+    that posted nothing, 8ke5), and those of ``more`` (a candidate's ids), as lookups
+    write them. The thread's next post lists them, and a member's check reads them from
+    then on, so a level rated on the published aliases is not the level that post shows.
+    A vendor's entry beside a CVE first id therefore raises nothing while there is one
+    (``judge``, ``raised``, ``Run._tied``). It still confirms the level already published:
+    the published block is what a member reads until a post changes it."""
+    first, seen = lookup_id(entry.advisory.get("id")), published_aliases(entry)
+    out = []
+    for x in map(lookup_id, [*(getattr(entry, "aliases", None) or ()), *more]):
+        if x is not None and x != first and x not in seen and x not in out and sources.advisory_id(x) is not None:
             out.append(x)
     return out
 
@@ -375,14 +378,13 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
         return found, False, listed, gone, stop
     first = lookup_id(entry.advisory.get("id"))
     aliases = published_aliases(entry)
-    beside = [a for a in held_aliases(entry) if a not in aliases]
     picked, known = sources.chosen(first, aliases, read)
     first_kev = ruleset.source_of(first) == "kev"
-    left = {i for i in released(entry) if not sources.tied(first, i, read, aliases, beside)} | set(skip)
+    left = {i for i in released(entry) if not sources.tied(first, i, read, aliases)} | set(skip)
     for i in sorted((ids | set(picked)) - left):
         if ruleset.source_of(i) != "kev":
             # tied first: an id a member's check does not read is not asked for either
-            r = read(i) if sources.tied(first, i, read, aliases, beside) else None
+            r = read(i) if sources.tied(first, i, read, aliases) else None
             if r is None:
                 known = False
                 continue
@@ -497,6 +499,8 @@ def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
     marks: set = set()
     found, known, _, _, stop = support(entry, scope, copy, rs, read, marks=marks)
     found = held(entry, scope, found, rs, stop, infer=not known and "vendor" not in marks)
+    if "vendor" in marks and unpublished(entry):
+        return None  # 92pz: the raise would list ids this rating did not read (``unpublished``)
     if entry.gone:
         return leaving(entry, found, False, (), rs, scope)
     return found if _rises(entry, found, rs) else None
@@ -546,13 +550,14 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
         # 92pz: no wait lowers this thread (below), so what its readings no longer support
         # as the thread can carry it must not be renewed either: it steps down unconfirmed.
         info["readings"] = []
+    wait = "vendor" in marks and bool(unpublished(entry))  # 92pz: no raise would show what was rated
     if entry.gone:
         dwell.pop(root, None)
-        level = leaving(entry, found, known, counted, rs, scope)
+        level = None if wait else leaving(entry, found, known, counted, rs, scope)
         return ("raise", level) if level is not None else None
     if _rises(entry, found, rs):
         dwell.pop(root, None)
-        return "raise", found
+        return None if wait else ("raise", found)
     seen = set(st["listed"].get(root, ()))
     if known and listed - seen:
         st["listed"][root] = sorted(seen | listed)
@@ -622,9 +627,12 @@ def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:
     read = read or (lambda i: None)
     aliases = published_aliases(entry)
     ids = ids - released(entry)
-    members = [i for i in sorted(ids) if ruleset.source_of(i) != "kev" and i != first
-               and not sources.tied(first, i, read, aliases) and not sources.names_first(first, i, read)]
     picked = sources.chosen(first, aliases, read)[0]
+    # 92pz: only an id a member's check reads is asked whether its entry names the first id
+    # (no request is made here for any other, so the turn below still reaches every member).
+    members = [i for i in sorted(ids) if ruleset.source_of(i) != "kev" and i != first
+               and not sources.tied(first, i, read, aliases)
+               and not (i in picked and sources.names_first(first, i, read))]
     cves = {i for i in ids if ruleset.source_of(i) == "kev" and i not in picked} \
         if ruleset.source_of(first) != "kev" else set()
     k = turn % len(members) if members else 0

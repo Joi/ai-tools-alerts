@@ -1232,10 +1232,10 @@ class Run:
         whose own id is a CVE; none otherwise. Whether the reading counts is ``_tied``'s
         to say, by the post's aliases, and one that does not ends no retry (``admit``)."""
         first, repos = recompute.lookup_id(c.id), self._repos(scope.name)
-        if i == first:
-            return repos
-        own = [x for x in map(recompute.lookup_id, c.aliases) if x is not None]
-        return repos if i in verify.repo_asks(first, list(dict.fromkeys([*own, i])), repos) else ()
+        # The one id the page confirmed, by the shared rule's bounds for one id. The
+        # candidate's other aliases are the collector's word and are dropped before a
+        # post (``_admitted``); whether the reading counts beside the post's is ``_tied``'s.
+        return repos if i == first or i in verify.repo_asks(first, [i], repos) else ()
 
     def _thread_read(self, e, lane):
         """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id is read
@@ -1243,7 +1243,7 @@ class Run:
         reads it (19tb), by the name the thread was posted under; 92pz: so are the GHSA
         aliases of a CVE first id. Which ids is ``verify.repo_asks``'s rule, the member's own."""
         repos = self._repos(e.scope)
-        asks = verify.repo_asks(recompute.lookup_id(e.advisory.get("id")), recompute.held_aliases(e), repos)
+        asks = verify.repo_asks(recompute.lookup_id(e.advisory.get("id")), recompute.published_aliases(e), repos)
         return lambda i: self.api.read(i, lane, repos if i in asks else ())
 
     def admit(self, c, scope, ev=None):
@@ -1453,15 +1453,17 @@ class Run:
         # from the database.
         name = entry.scope if entry is not None else scope.name if scope is not None else None
         repos = self._repos(name) if name is not None else ()
-        # The ids the post made from this will list: the thread's unpublished ones too.
-        beside = [a for a in recompute.held_aliases(entry) if a not in aliases] if entry is not None else []
-        asks = verify.repo_asks(first, [*aliases, *beside], repos)
+        asks = verify.repo_asks(first, aliases, repos)
+        # A post made from this lists the thread's unpublished ids and the candidate's own,
+        # which this rating did not read: a vendor's entry beside a CVE first id then counts
+        # for nothing here (``recompute.unpublished``). Once a post lists them, it can.
+        new = entry is not None and bool(recompute.unpublished(entry, [c.id, *c.aliases]))
 
         def read(i):
             return self._admit_read(i, repos if i in asks and i != first else ())
         keep = tuple(r for r in c.readings if r[0] != "ghsa" or (
-            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), read, aliases, beside)
-            and (i == first or i in asks or not self.api.absent(i))))
+            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), read, aliases)
+            and (i == first or (i in asks and not new) or not self.api.absent(i))))
         return c if keep == tuple(c.readings) else replace(c, readings=keep)
 
     def _rate(self, c, scope, entry):

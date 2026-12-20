@@ -40,3 +40,9 @@ plan passes: 1 (fresheyes, gpt-6.2-sol high, verdict FAILED)
   - SUBSTANTIVE (Stage 1), a weak tied entry ended the seven-day retry: fixed; only a tied entry that rates above notice ends it.
   - COSMETIC (Stage 1), an alias whose entry names the CVE became a loose member while another alias failed: fixed (`sources.names_first`). Stale docstrings left.
 - Delta: one pass, `--since dbb8770fab0118fb6bab0d4c452cb8fe5fb9e5f3` with the rebuttal, because BLOCKER fixes changed behaviour.
+- Delta at 37166ab772aeb981146dadf96025aca24327f732 (fresheyes gpt-6.2-sol high, FRESHEYES_DONE REASON=-): `Pass 2 [code:92pz-poster]: 0B/4S/0C/0R · fixed 7/8 prior · velocity ↓ (11→4, escalation no)`. The catalog-outage rebuttal stood. All four findings fixed in the commit after 37166ab, with no further pass:
+  - a candidate's new alias was not among the aliases rated: `Run._tied` counts no vendor's entry when the post would list an id the thread has not published (`recompute.unpublished`).
+  - the unpublished-alias rule also stopped renewals: it now withholds a raise only (`judge`, `raised`); `support` and `sources.tied` read the published aliases, as before the first fix.
+  - `_first_repos` let unconfirmed collector aliases use up the ask rule: it asks for the one page-confirmed id, by the rule's bounds for one id. The first round's finding about requests `_tied` later discards is rebutted to that extent: at most MAX_REPOS requests for one id, in admission's own lane.
+  - `names_first` made requests before the members' turn: asked only of an id a member's check reads.
+- Stage: verifying.

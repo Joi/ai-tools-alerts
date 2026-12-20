@@ -261,7 +261,7 @@ def names_first(first, i, read) -> bool:
     return r is not None and r.vendor is not None and first in r.vendor
 
 
-def tied(first, i, read, aliases=(), beside=()) -> bool:
+def tied(first, i, read, aliases=()) -> bool:
     """Whether a member's check would count id ``i`` for a thread whose first id is
     ``first`` (``verify._Run.thread``). ``i`` is the first id itself, an advisory id; or
     it is one of the ids that check reads (``chosen``) and the source ties it: for a
@@ -270,11 +270,7 @@ def tied(first, i, read, aliases=(), beside=()) -> bool:
     ``verify.repo_asks`` and from a repository of the thread's product, and which counts
     only while every other alias read has a record; for a GHSA or
     MAL first id, being named by the first id's response is the tie. The bot's word
-    that two ids are one advisory counts for nothing.
-
-    ``beside`` (92pz): ids the thread holds and has not published. Its next post lists
-    them, and a member's check reads them from then on, so a vendor's entry counts only
-    while each of them has a record too (``recompute.held_aliases``)."""
+    that two ids are one advisory counts for nothing."""
     if not isinstance(first, str) or not isinstance(i, str):
         return False
     if i == first:
@@ -293,6 +289,5 @@ def tied(first, i, read, aliases=(), beside=()) -> bool:
         # 92pz: the vendor's entry counts only while every other alias read has a record in
         # this run. A member's check that once tied such an alias holds its read incomplete
         # without one (nx25) and would report this thread unread, not confirmed.
-        more = [a for a in beside if advisory_id(a) is not None and a not in ids and a != first]
-        return first in r.vendor and all(stands(a) for a in [*ids, *more] if a != i)
+        return first in r.vendor and all(stands(a) for a in ids if a != i)
     return True
