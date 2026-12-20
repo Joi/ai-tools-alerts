@@ -18,9 +18,9 @@ What changed.
 - While that level is above what a lowering brings the thread to, the lowering does not apply: no wait runs, and no cached answer applies it either, whatever its age.
 - The memory comes down only on a read made after it, to the level that read allowed, and only under a checkpoint issued no earlier than the read. The 72 hours of the reply start at that checkpoint.
 - While a refusal is remembered the sources stay asked about the thread as it would show once lowered, so the refusal ends on a read and not on a result that dropped out of the cache.
-- A record of 0.8.5 that holds a thread's id as refused is read as refusing every lowering of that thread until a later read allows one.
+- A record of 0.8.6 or earlier that holds a thread's id as refused is read as refusing every lowering of that thread until a later read allows one.
 
-A downgrade. A reader of 0.8.5 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
+A downgrade. A reader of 0.8.6 or earlier that meets the new key calls the record unreadable and starts it again: every wait restarts, every refusal is asked again, and for one window no unverified alert interrupts. That is the safe side, and what earlier additions to this file do.
 
 Not in this change: a `pull` that accepts a checkpoint omitting a lowering reply still leaves that reply's first time in the record until a command that shows alerts runs (ai-tools-alerts#nrwt).
 
