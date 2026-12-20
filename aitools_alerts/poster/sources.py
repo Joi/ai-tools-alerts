@@ -16,9 +16,10 @@ never a withdrawal: with no repository to ask, or none that answers, it is unkno
 Nothing is kept between runs and nothing a response says is printed.
 
 A run makes at most ``LANE_READS`` requests, in at most ``LANE_SECONDS`` spent inside
-them, in each of three
+them, in each of four
 lanes, which cannot spend each other's share: ``admit`` (new candidates), ``wait``
-(threads with a wait for a lowering running) and ``rest`` (every other thread).
+(threads with a wait for a lowering running), ``rest`` (every other thread) and
+``notice`` (ai-tools-alerts#ark8: the listed notices rated again, two a run).
 No lane asks in one fixed order: admission asks first for what it never asked for
 and then goes on where the last run's requests ended (``in_turn``,
 ai-tools-alerts#vszx), and the threads take turns by the hour (``main.Run._in_turn``).
@@ -36,7 +37,7 @@ from aitools_alerts.poster import inputs
 __all__ = ["LANES", "LANE_READS", "LANE_SECONDS", "TIMEOUT", "Read", "Reader", "advisory_id", "in_turn", "load_turn",
            "remembered", "save_turn", "tied", "chosen"]
 
-LANES = ("admit", "wait", "rest")
+LANES = ("admit", "wait", "rest", "notice")
 LANE_READS = 10  # GitHub allows one address 60 unauthenticated requests an hour; a run is hourly
 LANE_SECONDS = 20.0  # spent inside the lane's requests; the ledger lock is held
 TIMEOUT = 5.0  # one request, from the call to the last byte
