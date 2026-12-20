@@ -316,6 +316,35 @@ def test_a_channel_copy_with_no_entry_of_its_own_is_refused_with_the_copy_that_h
         assert State.load().lowerings == {low["id"]: at for low in lows}  # neither wait runs
 
 
+def test_a_copy_s_memory_holds_the_other_copy_while_its_own_offer_is_withdrawn_and_both_come_down_together(
+        feed, monkeypatch, capsys, reader_clock):
+    m = feed([], ALL)
+    a = bot(id=G1, level="critical")
+    one = m.root_post(m.bot_sec, a, files=("feed.json",), created_at=T0 + 100)
+    two = m.root_post(m.bot_sec, a, files=("critical.json",), created_at=T0 + 101)
+    lower(m, one, "high")
+    low = m.post(m.bot_sec, m.patch_text(level="high"), created_at=AT, files=("critical.json",),
+                 tags=[["e", two["id"], "", "root"]])
+    m.reply(m.bot_sec, one, m.patch_text(level="critical"), created_at=AT + 20)  # the first copy's offer is withdrawn
+    serve(m, reader_clock, C0)
+    assert cli.main(["pull"]) == 0
+    clock_at(monkeypatch, M)
+    use(monkeypatch, Net().set(gurl(G1), ghsa()))  # the source gives high: the second copy's lowering is confirmed
+    cli.main(["verify"])
+    remember({one["id"]: ["critical", M + 50]})  # and the first copy remembers critical, read after that
+    clock_at(monkeypatch, M + 60)
+    serve(m, reader_clock, C0 + 2 * WAIT)
+    assert levels(capsys) == {G1: "critical"}  # the older confirmation applies to neither
+    assert State.load().lowerings == {low["id"]: C0 + 2 * WAIT}
+    clock_at(monkeypatch, C0 + 2 * WAIT + RETRY)
+    serve(m, reader_clock, C0 + 2 * WAIT + RETRY + 10)
+    assert cli.main(["pull"]) == 0
+    cli.main(["verify"])  # a read after the memory allows high: through the copy whose offer stands
+    assert State.load().refusals == {one["id"]: ["high", C0 + 2 * WAIT + RETRY]}
+    shown = {t: d["level"] for d in json.loads(out_of(capsys, ["check", "--json"])[1]) for t in d["threads"]}
+    assert shown == {one["id"]: "critical", two["id"]: "high"}  # the copy with the offer is lowered
+
+
 def test_the_memory_of_a_relay_bot_lowering_does_not_hold_a_curator_s(feed, monkeypatch, capsys, reader_clock):
     m, root, _ = thread(feed, reader_clock, to="notice")
     clock_at(monkeypatch, M)

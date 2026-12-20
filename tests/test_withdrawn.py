@@ -552,6 +552,14 @@ def test_support_read_for_the_alert_as_shown_counts_and_the_higher_of_the_two_is
     assert verify.support(a, "notice", verify.load(tmp_path), also=[replace(shown, products=[])]) is None  # another state's
 
 
+def test_the_time_of_support_is_the_newest_read_that_showed_any(tmp_path):
+    a = adv(level="critical")
+    ask, shown = verify.at_level(a, "notice", False), replace(a, level="notice")
+    go(tmp_path, [ask, shown], Net().set(gurl(G1), ghsa(type="malware")), wanted=[shown], now=NOW)  # critical, first
+    go(tmp_path, [ask, shown], Net().set(gurl(G1), ghsa()), wanted=[ask], recheck=[ask], now=NOW + 7)  # then high
+    assert verify.support(a, "notice", verify.load(tmp_path), also=[shown]) == ("critical", NOW + 7)
+
+
 def test_the_support_read_against_a_withdrawal(tmp_path):
     a = adv(level="critical")
     assert lowering(tmp_path, a, GONE, Net().set(gurl(G1), ghsa()), SAID) is False

@@ -772,20 +772,26 @@ def _evidence(t, wide) -> list:
 
 def _floors(raw, refusals: dict, legacy=()) -> dict:
     """{``verify.state_key`` of a thread's widest state: the level this machine's memory
-    of a refusal holds for it} (ha3b): what ``_Check`` holds an answer to. Two threads with
-    one widest state (channel copies) share their results, and the higher level counts
-    for both. A root id of a record written before ha3b (``legacy``) holds every level.
-    Only a thread whose standing offer is a relay bot's has one: the memory is of what
-    the relay bot may lower, and comes down only while such an offer stands
-    (``_note_offers``); a curator's lowering is judged by the check as it reads."""
+    of a refusal holds for it} (ha3b): what ``_Check`` holds an answer to. Threads with one
+    widest state (channel copies) share their results, so they share the memory: the
+    highest level any of them holds counts for all, whether or not the copy that holds
+    it has an offer just now. A root id of a record written before ha3b (``legacy``)
+    holds every level. Only where a relay bot's offer stands on one of them: the memory
+    is of what the relay bot may lower, and comes down only through such an offer
+    (``_note_offers``); with none, a curator's lowering is judged by the check as it reads."""
     out: dict = {}
+    offered = set()
     for t in raw:
+        if t.wide is None:
+            continue
+        key = verify.state_key(pull.widest(t))
+        if t.offered_by is not None:
+            offered.add(key)
         e = refusals.get(t.root_id)
         level = e[0] if e is not None else _TOP if t.root_id in legacy else None
-        if level is not None and t.wide is not None and t.offered_by is not None:
-            key = verify.state_key(pull.widest(t))
+        if level is not None:
             out[key] = max(out.get(key, level), level, key=pull._RANK.get)
-    return out
+    return {key: level for key, level in out.items() if key in offered}
 
 
 def _refuses(t, floors: dict) -> bool:
@@ -798,14 +804,13 @@ def _refuses(t, floors: dict) -> bool:
     return level is not None and pull._RANK.get(_to(t), 0) < pull._RANK[level]
 
 
-def _joined(mem: dict, more: dict) -> dict:
-    """``mem`` with the support of ``more`` joined in: per root the higher level and the
-    later time."""
-    out = {r: list(e) for r, e in mem.items()}
+def _join(mem: dict, more: dict) -> dict:
+    """``mem``, changed in place, with the support of ``more`` joined in: per root the
+    higher level and the later time."""
     for r, e in more.items():
-        had = out.get(r)
-        out[r] = list(e) if had is None else [max(had[0], e[0], key=pull._RANK.get), max(had[1], e[1])]
-    return out
+        had = mem.get(r)
+        mem[r] = list(e) if had is None else [max(had[0], e[0], key=pull._RANK.get), max(had[1], e[1])]
+    return mem
 
 
 def _note_offers(a, st: State, now, listed, check):
@@ -827,7 +832,8 @@ def _note_offers(a, st: State, now, listed, check):
     the same key, must not apply a lowering this machine has read support against. The
     memory comes down only when no support is cached and the sources allow the standing
     lowering (``verify.allowed_at``: they confirm it, or whole reads of authorities give
-    no more) by a result read after the memory's time, and only in a run whose
+    no more) by a result read after the memory's time (the latest among the thread's
+    channel copies, whose entries come down together), and only in a run whose
     checkpoint was issued no earlier than that read (the two clocks are compared as the
     probation's are). It then holds the level that read allowed, and is gone when that
     is notice: confirming a lowering to high leaves a later one to notice refused until
@@ -910,7 +916,7 @@ def _note_offers(a, st: State, now, listed, check):
         bots = {t.root_id: t for t in raw if t.wide is not None}
         for r in refused & set(bots):  # a record written before ha3b: no level, so every level
             mem.setdefault(r, [_TOP, clock])
-        mem = _joined(mem, seed or {})  # support this command read before it had the lock
+        _join(mem, seed or {})  # support this command read before it had the lock
         if check is not None and not any(r["at"] > clock for r in check.cache["results"].values()):
             # The clock was set back. A time after it is restated as now, so the memory can
             # end again, but only once no cached result is dated after the clock: such a
@@ -926,22 +932,32 @@ def _note_offers(a, st: State, now, listed, check):
         if check is not None:
             check.floor = before
         saw: dict = {}  # the support read here: what a rewrite under the lock must not lose
+        copies: dict = {}  # the stored threads of one widest state: they share results, and the memory
+        for t in raw:
+            if t.wide is not None:
+                copies.setdefault(verify.state_key(pull.widest(t)), []).append(t.root_id)
         for t in raw:
             if not offered(t):
                 continue  # no relay bot's offer stands
-            wide, to, had = pull.widest(t), _to(t), mem.get(t.root_id)
+            wide, to = pull.widest(t), _to(t)
             seen = check.support(wide, t.offered, t.stated, to, _evidence(t, wide)) if check is not None else None
             if seen is not None:
                 saw[t.root_id] = list(seen)
-                mem = _joined(mem, {t.root_id: seen})
-            elif had is not None and under and check is not None and rank.get(to, 0) < rank[had[0]]:
-                at = check.allowed_at(wide, t.offered, t.stated)
-                # only by a read after the memory's, and under a checkpoint issued no earlier
-                # than that read: a stored checkpoint from before must not start the wait
-                if at is not None and had[1] < at <= now:
-                    mem[t.root_id] = [to, at]
+                _join(mem, {t.root_id: seen})
+                continue
+            group = [r for r in copies[verify.state_key(wide)] if r in mem]
+            if not group or not under or check is None:
+                continue
+            level, since = max((mem[r][0] for r in group), key=rank.get), max(mem[r][1] for r in group)
+            at = check.allowed_at(wide, t.offered, t.stated) if rank.get(to, 0) < rank[level] else None
+            # only by a read after the memory's, and under a checkpoint issued no earlier
+            # than that read: a stored checkpoint from before must not start the wait
+            if at is not None and since < at <= now:
+                for r in group:  # every copy's: one question, one answer
                     if to == NOTICE:
-                        del mem[t.root_id]
+                        del mem[r]
+                    elif rank[to] < rank[mem[r][0]]:
+                        mem[r] = [to, at]
         floors = _floors(raw, mem)
         if check is not None:
             check.floor = floors  # what the threads are then shown by
@@ -965,7 +981,8 @@ def _note_offers(a, st: State, now, listed, check):
                         want[t.narrowed_by] = int(now)
         return want, refused, mem, saw
 
-    want, refused, mem, saw = step(check, a.raw, now, listed, read(check, a.raw))
+    mine = read(check, a.raw)  # of the threads as this command checked them
+    want, refused, mem, saw = step(check, a.raw, now, listed, mine)
     if (want, refused, mem) != (st.lowerings, st.refused, st.refusals) \
             or (now is not None and listed is not None and over(now)):
         fresh = False  # the record was computed again from the refreshed state
@@ -977,7 +994,7 @@ def _note_offers(a, st: State, now, listed, check):
                     now, listed = pull.head_clock(st)
                     check = _lowering_check(a, st)
                     st.lowerings, st.refused, st.refusals, _ = step(
-                        check, a.raw, now, listed, _joined(saw, read(check, a.raw)))
+                        check, a.raw, now, listed, _join(_join(dict(mine), saw), read(check, a.raw)))
                     fresh = True
                     if now is not None and listed is not None:  # the waits were just started again
                         live = {key: at for key, at in st.probation["since"].items() if key not in over(now)}

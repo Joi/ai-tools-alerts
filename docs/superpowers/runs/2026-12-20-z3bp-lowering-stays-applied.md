@@ -1,6 +1,6 @@
 # Run: z3bp-lowering-stays-applied
 Instruction: Read TASK-ai-tools-alerts#z3bp.md in this worktree root, then run `kata show ai-tools-alerts#z3bp` and follow the brief and the dispatch rules (do-it, starting rung floored at medium; spec, plan and run manifest required; write the spec first and have it independently reviewed before any code; split per the 600-line rule if the review says so).
-Stage: code-review:part-1
+Stage: verifying
 Rung: medium (start-floor medium: constraint-lens, BR2 REV1 NOV1 INT1 FC1 = 6, hard-trigger none; the dispatch floors it at medium too). Escalation to heavy is due by the rule (the plan pass left B5 rebutted, not fixed) and is recorded here; heavy's delta pass is not available: the brief caps the run at three review rounds, and the code review is the third. decided after the code review (kata comment on ha3b): its BLOCKER fixes change behaviour, so the one delta pass of the standing review rule runs over them; the brief's three rounds are read as the three whole-artifact reviews.
 Lens (every review pass carries it): "The service runs with no human in the loop: nothing built may wait for a person to act."; "Reader-only change in a public repo of a security-alert service; no rollout in this run."
 Spec: docs/superpowers/specs/2026-12-20-z3bp-lowering-stays-applied-design.md   Plan: docs/superpowers/plans/2026-12-20-ha3b-refusal-memory.md (Part 1; Part 2's plan is its own run's)
@@ -22,6 +22,9 @@ Plan dispositions: 6 B fixed by a change of design (the entry itself refuses in 
 plan passes: 1 · elapsed: ~10 min
 Pass 1 [code:part-1]: 5B/4S/0C/0R · fixed -/- · velocity = (—→9, escalation no)   (fresheyes gpt-6.2-sol high, run 20261220-160440-cc8069, on 163bbd05; watchdog REASON=-; Stage 1 same-model beside it: 0B/2S/4C)
 Code dispositions: 4 B fixed (support from the command's own source check reaches the record; clock set back; narrowed list is evidence; channel copies refuse together), 1 B rebutted and filed (ai-tools-alerts#gdqn: v0.8.5's end condition and the alias limit). S: 4 fixed, and the same-model pass's 2 fixed. Table at the end of the spec, "Code review".
+Pass 2 [code:part-1]: 0B/6S/1C/0R · fixed 8/9 prior · velocity ↓ (9→7, escalation no)   (delta: fresheyes gpt-6.2-sol high, run 20261220-161633-7c0e8e, --since 163bbd05 on 57be1e61 with rebuttals; watchdog REASON=-)
+Delta dispositions: 4 S fixed, 2 S rebutted (a curator's lowering on one channel copy beside the other's refused offer; a concurrent run writing back a result dated after the clock), 1 C left. No further pass. Table in the spec, "Delta review of the fixes".
+code passes: 2 · elapsed: ~25 min
 
 ## Chunks
 Part 1 (ai-tools-alerts#ha3b):
