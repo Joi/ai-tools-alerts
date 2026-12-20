@@ -304,6 +304,19 @@ def published_aliases(entry) -> list:
     return [x for x in (lookup_id(a) for a in entry.advisory.get("aliases") or ()) if x is not None]
 
 
+def held_aliases(entry) -> list:
+    """92pz: the thread's published aliases, then the ids it holds and has not published
+    (learned by a run that posted nothing, 8ke5), as lookups write them. The thread's
+    next post lists them all, so this is what a member's check reads after a raise: which
+    ids a repository is asked for beside a CVE first id (``verify.repo_asks``) is decided
+    on this list, and a vendor's entry counts only while each has a record."""
+    first, out = lookup_id(entry.advisory.get("id")), published_aliases(entry)
+    for x in map(lookup_id, getattr(entry, "aliases", None) or ()):
+        if x is not None and x != first and x not in out:
+            out.append(x)
+    return out
+
+
 def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None = None,
             skip=frozenset(), marks: set | None = None) -> tuple[str, bool, set, set, bool]:
     """(found, known, listed, gone, stop): the level the thread's sources state for its
@@ -362,13 +375,14 @@ def support(entry, scope, copy: Copy | None, rs, read=None, counted: list | None
         return found, False, listed, gone, stop
     first = lookup_id(entry.advisory.get("id"))
     aliases = published_aliases(entry)
+    beside = [a for a in held_aliases(entry) if a not in aliases]
     picked, known = sources.chosen(first, aliases, read)
     first_kev = ruleset.source_of(first) == "kev"
-    left = {i for i in released(entry) if not sources.tied(first, i, read, aliases)} | set(skip)
+    left = {i for i in released(entry) if not sources.tied(first, i, read, aliases, beside)} | set(skip)
     for i in sorted((ids | set(picked)) - left):
         if ruleset.source_of(i) != "kev":
             # tied first: an id a member's check does not read is not asked for either
-            r = read(i) if sources.tied(first, i, read, aliases) else None
+            r = read(i) if sources.tied(first, i, read, aliases, beside) else None
             if r is None:
                 known = False
                 continue
@@ -480,8 +494,9 @@ def raised(entry, scope, copy: Copy | None, rs, read=None) -> str | None:
     in flight, which is not judged). Of a withdrawn thread (kk2q) it answers for a
     level a read supports and for the floor, not for the return to notice, which rests
     on ``judge``'s own account of what was read whole."""
-    found, known, _, _, stop = support(entry, scope, copy, rs, read)
-    found = held(entry, scope, found, rs, stop, infer=not known)
+    marks: set = set()
+    found, known, _, _, stop = support(entry, scope, copy, rs, read, marks=marks)
+    found = held(entry, scope, found, rs, stop, infer=not known and "vendor" not in marks)
     if entry.gone:
         return leaving(entry, found, False, (), rs, scope)
     return found if _rises(entry, found, rs) else None
@@ -523,7 +538,10 @@ def judge(entry, scope, copy: Copy | None, rs, st: dict, now: int, read=None, in
     if info is not None:
         info.update(known=known, listed=listed, readings=counted)
     off = found == ruleset.NONE and not listed and withdrawal(counted)  # before ``held``: what the sources state
-    found = held(entry, scope, found, rs, stop, infer=not known)
+    # 92pz: a vendor's entry that was read says itself whether stop_using completes the
+    # level. Nothing is inferred from the published action beside it, though another id
+    # went unread: a member's check of the same entry infers nothing either.
+    found = held(entry, scope, found, rs, stop, infer=not known and "vendor" not in marks)
     if info is not None and "vendor" in marks and rs.rank(found) < rs.rank(entry.level):
         # 92pz: no wait lowers this thread (below), so what its readings no longer support
         # as the thread can carry it must not be renewed either: it steps down unconfirmed.
@@ -605,7 +623,7 @@ def loose(entry, read=None, turn: int = 0) -> tuple[list, set]:
     aliases = published_aliases(entry)
     ids = ids - released(entry)
     members = [i for i in sorted(ids) if ruleset.source_of(i) != "kev" and i != first
-               and not sources.tied(first, i, read, aliases)]
+               and not sources.tied(first, i, read, aliases) and not sources.names_first(first, i, read)]
     picked = sources.chosen(first, aliases, read)[0]
     cves = {i for i in ids if ruleset.source_of(i) == "kev" and i not in picked} \
         if ruleset.source_of(first) != "kev" else set()

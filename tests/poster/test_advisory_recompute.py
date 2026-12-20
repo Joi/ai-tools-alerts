@@ -1186,6 +1186,60 @@ def test_the_entry_counts_only_while_every_other_alias_has_a_record(other, count
     assert (got[0], marks) == (("high", {"vendor"}) if counts else (ruleset.NONE, set()))
 
 
+@pytest.mark.parametrize("other, counts", [(404, False), (503, False), ("record", True)])
+def test_an_alias_the_thread_holds_unpublished_must_have_a_record_too(other, counts):
+    """The thread publishes G and holds G2, learned by a run that posted nothing. A raise
+    lists G2, and a member's check then reads it: the vendor's entry for G counts only
+    while G2 has a record. Without G2 held, the entry counts."""
+    from dataclasses import replace
+    api = Api(**{G: 404, G2: ghsa_json(G2, cwes=()) if other == "record" else other})
+    api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    api.put_repo(R, G2, 404)
+    reader = sources.Reader(api)
+    for held, want in (([CVE, G, G2], counts), ([CVE, G], True)):
+        e = replace(thread((CVE, G)), aliases=held)
+        asks = verify.repo_asks(CVE, recompute.held_aliases(e), (R,))
+        got, marks, _ = marked(e, lambda i: reader.read(i, "rest", (R,) if i in asks else ()))
+        assert (got[0], marks) == (("high", {"vendor"}) if want else (ruleset.NONE, set()))
+    four = replace(thread((CVE, G)), aliases=[CVE, G, G2, "GHSA-3333-3333-3333", "GHSA-4444-4444-4444"])
+    assert verify.repo_asks(CVE, recompute.held_aliases(four), (R,)) == ()  # past what a member reads: none is asked
+
+
+def test_a_patched_entry_ends_stop_using_though_another_alias_ties_nothing():
+    """The same with a second published alias whose database record does not name the CVE:
+    the thread is not known, and nothing is inferred from the published stop_using beside
+    an entry that was read. Patched, the entry gives high, and the critical is not renewed."""
+    stop = [{"verb": "stop_using", "target": "Claude Code", "value": None}]
+    e, st = thread((CVE, G, G2), level="critical", actions=stop, root_fixed=""), recompute.new_state()
+    copy = kc(catalog("v"), "ok", st, 0)
+    for packages, confirms in ((NO_FIX, True), ((NPM_FIXED,), False)):
+        api = Api(**{G: 404, G2: ghsa_json(G2, cwes=())})
+        api.put_repo(R, G, repo_json(G, R, cve=CVE, cwes=("CWE-506",), packages=packages))
+        reader, info = sources.Reader(api), {}
+        asks = verify.repo_asks(CVE, [G, G2], (R,))
+        read = lambda i: reader.read(i, "rest", (R,) if i in asks else ())  # noqa: E731
+        assert recompute.judge(e, CLAUDE, copy, RS, st, 0, read, info) is None and st["dwell"] == {}
+        assert not info["known"] and bool(info["readings"]) is confirms
+        assert recompute.raised(e, CLAUDE, copy, RS, read) is None
+
+
+def test_admission_asks_a_repository_only_for_an_id_the_shared_rule_gives():
+    """``_first_repos``: beside a CVE candidate the page's GHSA id is asked of the
+    repositories only when ``verify.repo_asks`` gives it for the candidate's aliases."""
+    from types import SimpleNamespace
+    from aitools_alerts.poster import main
+    scope = SimpleNamespace(name="Docker")
+    two = ("docker/cli", "moby/moby")
+    me = SimpleNamespace(_repos=lambda name: two)
+    g = [f"GHSA-{c * 4}-{c * 4}-{c * 4}" for c in "2345"]
+
+    def asked(aliases, i):
+        return main.Run._first_repos(me, SimpleNamespace(id=CVE, aliases=tuple(aliases)), scope, i)
+    assert asked([g[0]], g[0]) == two and asked([], g[0]) == two and asked([g[0]], CVE) == two
+    assert asked(g[:3], g[0]) == () and asked(g[:2], g[2]) == ()  # three aliases at two repositories: six requests
+    assert asked([g[0]], "CVE-2026-0002") == ()
+
+
 def member_cve(env, entry):
     """The member's own check of a published CVE-first thread: the same API, and a catalog
     that does not list the CVE."""
@@ -1243,3 +1297,29 @@ def test_a_cve_first_thread_is_raised_when_the_vendors_entry_states_more_and_nev
     assert e["level"] == "critical" and member_cve(env, e)["result"] == "confirmed"
     env.api.put_repo(R, G, repo_json(G, R, cve=CVE, **WEAK))
     assert hours(env, 2, 60) == [] and entries(env)[0]["level"] == "critical" and state(env)["dwell"] == {}
+
+
+def test_a_weak_tied_entry_keeps_the_retry_and_the_database_s_entry_then_raises(env):
+    """The vendor's entry names the CVE and its fields give a notice. That ends no retry:
+    when the database comes to hold the advisory and rates high, the candidate posts."""
+    env.api.put(G, 404)
+    env.api.put_repo(R, G, repo_json(G, R, cve=CVE, **WEAK))
+    env.collector([finding(fid=CVE, severity="moderate")])
+    run(env, 0)
+    assert entries(env) == []
+    env.api.put(G, ghsa_json(G, cve=CVE))
+    run(env, 1)
+    (e,) = entries(env)
+    assert e["level"] == "high" and member_cve(env, e)["result"] == "confirmed"
+
+
+def test_an_alias_whose_entry_names_the_cve_is_no_loose_member_while_another_alias_fails():
+    """G's entry names the CVE; G2 answers 500 for a run, so the entry is not counted in
+    it. G is still this thread's advisory, and is not handed to the release of members."""
+    e = thread((CVE, G, G2))
+    api = Api(**{G: 404, G2: 500})
+    api.put_repo(R, G, repo_json(G, R, cve=CVE))
+    reader = sources.Reader(api)
+    asks = verify.repo_asks(CVE, [G, G2], (R,))
+    members, _ = recompute.loose(e, lambda i: reader.read(i, "rest", (R,) if i in asks else ()))
+    assert G not in members

@@ -24,10 +24,11 @@ What was wrong. Since ai-tools-alerts#m50q the poster reads a vendor's repositor
 What changed.
 
 - For a CVE first id the poster asks the product's repositories for each GHSA alias the database answers 404 for, under the rule a member's check uses (`verify.repo_asks`), and counts the entry only when it names the CVE.
-- The entry counts only while every other alias the poster reads for the alert has a record in the same run. A member's check that once tied such an alias reports the alert unread without one, so the poster raises nothing then.
+- The entry counts only while every other alias the poster reads for the alert has a record in the same run. A member's check that once tied such an alias reports the alert unread without one, so the poster raises nothing then. The aliases counted are the ones the alert's next post will list: those the poster holds and has not published too, since a member reads them from that post on.
+- Beside a vendor's entry that was read, nothing is inferred from a published stop_using action: when the entry comes to state a patched version, the critical that stop_using completed is no longer renewed, whatever else went unread.
 - Support only. The reading counts for the level and its claim. The poster starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
 - The pass that rates a listed notice again (ai-tools-alerts#ark8) takes a notice that leads with a CVE and has one such alias, from the vendor's entry that names the CVE.
-- Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, is no reading, and the candidate is asked again for the database's answer for seven days, as before.
+- Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, or whose fields give no more than a notice, ends no retry: the candidate is asked again for the database's answer for seven days, as before.
 
 What does not change. An alias the database holds is read from the database alone. Hermes CVE-2026-153026 is read by the listed-notice pass in its turn; whether it posts depends on its age at first sight (ai-tools-alerts#0dvh), as for any notice.
 

@@ -494,3 +494,21 @@ def test_a_listed_cve_first_notice_is_left_without_the_vendors_tie(env, case):
     elif case != "no entry":
         env.api.put_repo(R, G, repo_json(G, R, cve="CVE-2026-0002" if case == "another cve" else None))
     quiet(env, before)
+
+
+def test_a_listed_cve_first_notice_with_two_eligible_aliases_is_left_and_asks_nothing(env):
+    """``_listed``: with two GHSA aliases a member's check asks a repository for, the pass
+    takes neither: the notice is not selected, so no request is made for it."""
+    from types import SimpleNamespace
+    from aitools_alerts.poster import catalog, main
+    g2 = "GHSA-2222-2222-2222"
+    asked = []
+    me = SimpleNamespace(_repos=lambda name: asked.append(name) or (R,), now=LATER, _free=lambda scope, ids: True)
+
+    def pick(aliases):
+        adv = {"id": CVE, "aliases": aliases, "level": "notice", "products": [{"name": "Claude Code"}],
+               "posted_at": T0, "expires_at": None}
+        return main.Run._listed(me, catalog.key("Claude Code", CVE), adv, T0, T0, 90 * 86400)
+    assert pick([G, g2]) is None and pick([]) is None and asked == ["Claude Code"] * 2
+    got = pick([G])
+    assert got is not None and got[2] == G  # the control: one alias is taken, and is the id asked for

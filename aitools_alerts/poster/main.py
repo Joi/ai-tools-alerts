@@ -1231,9 +1231,11 @@ class Run:
         the post it would make, or (ai-tools-alerts#92pz) a GHSA id beside a candidate
         whose own id is a CVE; none otherwise. Whether the reading counts is ``_tied``'s
         to say, by the post's aliases, and one that does not ends no retry (``admit``)."""
-        first = recompute.lookup_id(c.id)
-        beside = ruleset.source_of(first) == "kev" and ruleset.source_of(i) == "ghsa"
-        return self._repos(scope.name) if i == first or beside else ()
+        first, repos = recompute.lookup_id(c.id), self._repos(scope.name)
+        if i == first:
+            return repos
+        own = [x for x in map(recompute.lookup_id, c.aliases) if x is not None]
+        return repos if i in verify.repo_asks(first, list(dict.fromkeys([*own, i])), repos) else ()
 
     def _thread_read(self, e, lane):
         """The advisory read of thread ``e``'s ids in ``lane``. m50q: its first id is read
@@ -1241,7 +1243,7 @@ class Run:
         reads it (19tb), by the name the thread was posted under; 92pz: so are the GHSA
         aliases of a CVE first id. Which ids is ``verify.repo_asks``'s rule, the member's own."""
         repos = self._repos(e.scope)
-        asks = verify.repo_asks(recompute.lookup_id(e.advisory.get("id")), recompute.published_aliases(e), repos)
+        asks = verify.repo_asks(recompute.lookup_id(e.advisory.get("id")), recompute.held_aliases(e), repos)
         return lambda i: self.api.read(i, lane, repos if i in asks else ())
 
     def admit(self, c, scope, ev=None):
@@ -1293,8 +1295,11 @@ class Run:
         # names no CVE, or another) is no reading the level counts, and ends no retry: the
         # database may come to hold the advisory. A database reading ends it, tied or not.
         got = [json.loads(r[1]).get("ghsa_id") for r in a.readings if r[0] == "ghsa"]
+        # Nor does a tied entry whose fields give no more than a notice: the database's
+        # entry, when it comes, may state more, and nothing else reads this candidate again.
+        mine = [("ghsa", json.loads(r[1])) for r in self._tied(a, None, scope).readings if r[0] == "ghsa"]
         counts = got and not (all(self.api.absent(i) for i in got)
-                              and not any(r[0] == "ghsa" for r in self._tied(a, None, scope).readings))
+                              and not (mine and RANK.get(ruleset.load().level(mine, scope.name), 0) > 0))
         if ev.structured and ev.ghsa and not counts and not self.is_synthetic(c):
             # 3qyq: the advisory API gave no reading (a failure, a 429, a spent share). The
             # candidate goes on as its other evidence rates it, and is admitted again each
@@ -1448,12 +1453,14 @@ class Run:
         # from the database.
         name = entry.scope if entry is not None else scope.name if scope is not None else None
         repos = self._repos(name) if name is not None else ()
-        asks = verify.repo_asks(first, aliases, repos)
+        # The ids the post made from this will list: the thread's unpublished ones too.
+        beside = [a for a in recompute.held_aliases(entry) if a not in aliases] if entry is not None else []
+        asks = verify.repo_asks(first, [*aliases, *beside], repos)
 
         def read(i):
             return self._admit_read(i, repos if i in asks and i != first else ())
         keep = tuple(r for r in c.readings if r[0] != "ghsa" or (
-            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), read, aliases)
+            sources.tied(first, i := json.loads(r[1]).get("ghsa_id"), read, aliases, beside)
             and (i == first or i in asks or not self.api.absent(i))))
         return c if keep == tuple(c.readings) else replace(c, readings=keep)
 

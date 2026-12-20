@@ -30,3 +30,13 @@ plan passes: 1 (fresheyes, gpt-6.2-sol high, verdict FAILED)
 - Skip-temptation: none.
 - Departure from the pipeline, recorded: Step 3 names Agency for execution, and its tools were available. The code was built inline by this session, test first, while the spec and plan reviews ran, and Agency was not used. Stage 1 review is a fresh subagent and Stage 2 the independent model, as the rung requires.
 - The member's half landed as ai-tools-alerts#pyfd, merge commit 17d2f223223bb754499c9adc496acdc796bb3cfe. Its review left one finding to this half: a member that once tied an alias reports unread while that alias has no record, so `sources.tied` counts a vendor's entry only while every other alias read has a record (test_the_entry_counts_only_while_every_other_alias_has_a_record).
+- Code review, whole branch at dbb8770fab0118fb6bab0d4c452cb8fe5fb9e5f3 (Stage 1 subagent and fresheyes gpt-6.2-sol high, FRESHEYES_DONE REASON=-): `Pass 1 [code:92pz-poster]: 3B/4S/4C/0R · fixed -/- · velocity = (—→11, escalation no)`.
+  - BLOCKER, catalog outage: rebutted (an outage reads as unread and is read again; judge's standing rule for every CVE-first thread; rebutted at the plan review too).
+  - BLOCKER, a raise lists unpublished aliases the rating did not read: fixed. `recompute.held_aliases`; `repo_asks` and the every-alias-has-a-record rule use it.
+  - BLOCKER, stop_using inferred beside a read entry when another alias ties nothing: fixed. No inference when a vendor's entry was read, in `judge` and `raised`.
+  - SUBSTANTIVE, admission asked repositories outside `repo_asks`: fixed in `_first_repos`.
+  - SUBSTANTIVE, no two-alias case for the listed-notice pass: test added.
+  - SUBSTANTIVE, README bullet and the 0.8.7 rollback in spec and plan: fixed.
+  - SUBSTANTIVE (Stage 1), a weak tied entry ended the seven-day retry: fixed; only a tied entry that rates above notice ends it.
+  - COSMETIC (Stage 1), an alias whose entry names the CVE became a loose member while another alias failed: fixed (`sources.names_first`). Stale docstrings left.
+- Delta: one pass, `--since dbb8770fab0118fb6bab0d4c452cb8fe5fb9e5f3` with the rebuttal, because BLOCKER fixes changed behaviour.
