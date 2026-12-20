@@ -314,6 +314,9 @@ def _matches(a, st: State) -> tuple[list, list]:
     active = pull.active(a.raw, now, listed, said, decay=_ruleset_outdated(a, st) is None, since=since)
     # swfe: a list this machine's check refused stays reported, whatever the check reads today
     active = [replace(t, narrow_refused=True) if _narrow_refused(t, st) else t for t in active]
+    # ha3b: so is a lowering the memory refuses, when the lowering's own question does not say so
+    floors = _floors(a.raw, st.refusals, st.refused)
+    active = [replace(t, refused=t.offered, waiting=None) if _unapplied(t, floors) else t for t in active]
     threads = _entries(active, a.__dict__.setdefault("warned", set()))
     inv = inventory.collect()
     ms = check.match([t.adv for t in threads], inv)
@@ -731,17 +734,30 @@ def _to(t) -> str:
     return "notice" if t.offered == pull.WITHDRAWN else t.offered
 
 
+def _unapplied(t, floors: dict) -> bool:
+    """A standing thread (``pull.standing``) shows its widest level because this machine's
+    memory refuses its lowering, and the check's own answer did not mark it refused."""
+    return (t.refused is None and t.held_until is None and not t.retracted and t.wide is not None
+            and t.adv.level == t.wide.level and _refuses(t, floors))
+
+
+def _bases(t, wide) -> tuple:
+    """The product lists a thread is judged and shown with: its widest state, its state as
+    posted and, with a published narrowing, the narrowed list (``pull.standing``)."""
+    return (wide, t.wide) + ((replace(t.wide, products=list(t.narrowed)),) if t.narrowed is not None else ())
+
+
 def _lowered(t, wide) -> list:
     """The thread's states at the level its offer brings it to, as this reader would judge
-    and show it once lowered (ha3b): its widest state and its state as posted. While a
+    and show it once lowered (ha3b): each of ``_bases``. While a
     refusal is remembered the sources stay asked about them (``_matches``), so what
     refused the lowering is read again and the memory ends on a read, not on a result
     that dropped out of the cache."""
     out: dict = {}
-    for base in (wide, t.wide):
+    for base in _bases(t, wide) if _to(t) in pull._RANK else ():
         x = replace(base, level=_to(t))
         out.setdefault(verify.state_key(x), x)
-    return list(out.values()) if _to(t) in pull._RANK else []
+    return list(out.values())
 
 
 def _evidence(t, wide) -> list:
@@ -749,7 +765,7 @@ def _evidence(t, wide) -> list:
     beside the lowering's own question: ``_lowered``, and the thread as it is judged and
     shown now."""
     out = {verify.state_key(x): x for x in _lowered(t, wide)}
-    for base in (wide, t.wide):
+    for base in _bases(t, wide):
         out.setdefault(verify.state_key(base), base)
     return list(out.values())
 
@@ -758,22 +774,38 @@ def _floors(raw, refusals: dict, legacy=()) -> dict:
     """{``verify.state_key`` of a thread's widest state: the level this machine's memory
     of a refusal holds for it} (ha3b): what ``_Check`` holds an answer to. Two threads with
     one widest state (channel copies) share their results, and the higher level counts
-    for both. A root id of a record written before ha3b (``legacy``) holds every level."""
+    for both. A root id of a record written before ha3b (``legacy``) holds every level.
+    Only a thread whose standing offer is a relay bot's has one: the memory is of what
+    the relay bot may lower, and comes down only while such an offer stands
+    (``_note_offers``); a curator's lowering is judged by the check as it reads."""
     out: dict = {}
     for t in raw:
         e = refusals.get(t.root_id)
         level = e[0] if e is not None else _TOP if t.root_id in legacy else None
-        if level is not None and t.wide is not None:
+        if level is not None and t.wide is not None and t.offered_by is not None:
             key = verify.state_key(pull.widest(t))
             out[key] = max(out.get(key, level), level, key=pull._RANK.get)
     return out
 
 
-def _refuses(t, refusals: dict) -> bool:
-    """This machine's memory refuses the thread's standing lowering (ha3b): the support
-    it read is above the level the offer brings the thread to unchecked."""
-    e, low = refusals.get(t.root_id), pull.unchecked_level(t)
-    return e is not None and low in pull._RANK and pull._RANK[low] < pull._RANK[e[0]]
+def _refuses(t, floors: dict) -> bool:
+    """This machine's memory refuses the thread's standing relay-bot lowering (ha3b): the
+    support it read (``_floors``, so a channel copy's counts) is above the level the offer
+    brings the thread to."""
+    if t.wide is None or t.offered_by is None or t.offered in (None, pull.NONE):
+        return False
+    level = floors.get(verify.state_key(pull.widest(t)))
+    return level is not None and pull._RANK.get(_to(t), 0) < pull._RANK[level]
+
+
+def _joined(mem: dict, more: dict) -> dict:
+    """``mem`` with the support of ``more`` joined in: per root the higher level and the
+    later time."""
+    out = {r: list(e) for r, e in mem.items()}
+    for r, e in more.items():
+        had = out.get(r)
+        out[r] = list(e) if had is None else [max(had[0], e[0], key=pull._RANK.get), max(had[1], e[1])]
+    return out
 
 
 def _note_offers(a, st: State, now, listed, check):
@@ -858,6 +890,19 @@ def _note_offers(a, st: State, now, listed, check):
         return {key for key, since in st.probation["since"].items()
                 if not _on_probation(st, key, at) and now >= min(since, at) + PROBATION_S}
 
+    def offered(t) -> bool:
+        return t.wide is not None and t.offered_by is not None and t.offered not in (None, pull.NONE)
+
+    def read(check, raw) -> dict:
+        # The support this command's own source check returned (``_source_check``), whatever
+        # is on disk by now: the write may have failed, or another command's run replaced it.
+        got = getattr(a, "got", None)
+        if got is None or check is None:
+            return {}
+        mine = _Check(got, check.rs, check.pin)
+        return {t.root_id: list(seen) for t in raw if offered(t) and (seen := mine.support(
+            pull.widest(t), t.offered, t.stated, _to(t), _evidence(t, pull.widest(t)))) is not None}
+
     def step(check, raw, now, listed, seed=None) -> tuple[dict, set, dict, dict]:
         want = pull.offers(raw, st.lowerings, now, listed)
         refused, mem = set(st.refused), {r: list(e) for r, e in st.refusals.items()}
@@ -865,27 +910,30 @@ def _note_offers(a, st: State, now, listed, check):
         bots = {t.root_id: t for t in raw if t.wide is not None}
         for r in refused & set(bots):  # a record written before ha3b: no level, so every level
             mem.setdefault(r, [_TOP, clock])
-        for r, e in (seed or {}).items():  # support this command read before it had the lock
-            had = mem.get(r)
-            mem[r] = list(e) if had is None else [max(had[0], e[0], key=rank.get), max(had[1], e[1])]
-        for e in mem.values():
-            e[1] = min(e[1], clock)  # the clock was set back: only a read from now on ends it
+        mem = _joined(mem, seed or {})  # support this command read before it had the lock
+        if check is not None and not any(r["at"] > clock for r in check.cache["results"].values()):
+            # The clock was set back. A time after it is restated as now, so the memory can
+            # end again, but only once no cached result is dated after the clock: such a
+            # result may be older than the refusal, and restated times would let it pass
+            # for a later read when the clock reaches its date. A run reads those again.
+            for e in mem.values():
+                e[1] = min(e[1], clock)
         if under:
             refused &= ({k for t in raw for k in t.narrowings}
                         | {pull.narrow_key(t.root_id) for t in raw if t.narrowings})
             mem = {r: e for r, e in mem.items() if r in bots}
+        before = _floors(raw, mem)
         if check is not None:
-            check.floor = _floors(raw, mem)
+            check.floor = before
         saw: dict = {}  # the support read here: what a rewrite under the lock must not lose
         for t in raw:
-            if t.wide is None or t.offered_by is None or t.offered in (None, pull.NONE):
+            if not offered(t):
                 continue  # no relay bot's offer stands
-            wide, to, had, was = pull.widest(t), _to(t), mem.get(t.root_id), _refuses(t, mem)
+            wide, to, had = pull.widest(t), _to(t), mem.get(t.root_id)
             seen = check.support(wide, t.offered, t.stated, to, _evidence(t, wide)) if check is not None else None
             if seen is not None:
-                saw[t.root_id] = [seen[0], min(seen[1], clock)]
-                mem[t.root_id] = [seen[0], min(seen[1], clock)] if had is None else [
-                    max(had[0], seen[0], key=rank.get), min(max(had[1], seen[1]), clock)]
+                saw[t.root_id] = list(seen)
+                mem = _joined(mem, {t.root_id: seen})
             elif had is not None and under and check is not None and rank.get(to, 0) < rank[had[0]]:
                 at = check.allowed_at(wide, t.offered, t.stated)
                 # only by a read after the memory's, and under a checkpoint issued no earlier
@@ -894,13 +942,15 @@ def _note_offers(a, st: State, now, listed, check):
                     mem[t.root_id] = [to, at]
                     if to == NOTICE:
                         del mem[t.root_id]
-            if under and t.offered_by in want and (was or _refuses(t, mem) or (
-                    barred(t, t.offered_by) and (check is None or check(wide, t.offered, t.stated) is not True))):
-                # the 72 hours start when the refusal ends, and when the probation does
-                want[t.offered_by] = int(now)
+        floors = _floors(raw, mem)
         if check is not None:
-            check.floor = _floors(raw, mem)  # what the threads are then shown by
+            check.floor = floors  # what the threads are then shown by
         if under:
+            for t in raw:
+                if offered(t) and t.offered_by in want and (_refuses(t, before) or _refuses(t, floors) or (
+                        barred(t, t.offered_by) and (check is None or check(pull.widest(t), t.offered, t.stated) is not True))):
+                    # the 72 hours start when the refusal ends, and when the probation does
+                    want[t.offered_by] = int(now)
             for t in raw:
                 if t.narrowed_by in want:
                     key, mark, wide = pull.narrow_key(t.root_id, t.narrowed), pull.narrow_key(t.root_id), pull.widest(t)
@@ -915,7 +965,7 @@ def _note_offers(a, st: State, now, listed, check):
                         want[t.narrowed_by] = int(now)
         return want, refused, mem, saw
 
-    want, refused, mem, saw = step(check, a.raw, now, listed)
+    want, refused, mem, saw = step(check, a.raw, now, listed, read(check, a.raw))
     if (want, refused, mem) != (st.lowerings, st.refused, st.refusals) \
             or (now is not None and listed is not None and over(now)):
         fresh = False  # the record was computed again from the refreshed state
@@ -926,7 +976,8 @@ def _note_offers(a, st: State, now, listed, check):
                     a.raw = pull.advisories(st)
                     now, listed = pull.head_clock(st)
                     check = _lowering_check(a, st)
-                    st.lowerings, st.refused, st.refusals, _ = step(check, a.raw, now, listed, saw)
+                    st.lowerings, st.refused, st.refusals, _ = step(
+                        check, a.raw, now, listed, _joined(saw, read(check, a.raw)))
                     fresh = True
                     if now is not None and listed is not None:  # the waits were just started again
                         live = {key: at for key, at in st.probation["since"].items() if key not in over(now)}
@@ -944,7 +995,8 @@ def _note_offers(a, st: State, now, listed, check):
         return None
     if check is not None:  # the memory as it stands now, whichever step computed it
         check.floor = _floors(a.raw, st.refusals, st.refused)
-    held = {t.offered_by for t in a.raw if _refuses(t, st.refusals)}
+    floors = _floors(a.raw, st.refusals, st.refused)
+    held = {t.offered_by for t in a.raw if _refuses(t, floors)}
     held |= {t.narrowed_by for t in a.raw if _narrow_refused(t, st)}
     # cftg: no wait of a key on probation runs; only this machine's confirmation applies its word
     held |= {i for t in a.raw for i in (t.offered_by, t.narrowed_by) if barred(t, i)}
@@ -1064,10 +1116,12 @@ def _source_check(a, st: State, s: config.Settings, threads: list, pairs: list, 
     # supporting an alert this machine confirmed must be seen.
     matched = [x for t, _ in pairs if t.adv.posted_by == verify.BOT for x in _states(t)]
     try:
-        return verify.run([x for t in threads for x in _states(t)] + [adv for adv, _ in asked], wanted, st.dir,
-                          recheck=[adv for adv, _ in asked] + matched)
+        a.got = verify.run([x for t in threads for x in _states(t)] + [adv for adv, _ in asked], wanted, st.dir,
+                           recheck=[adv for adv, _ in asked] + matched)
+        return a.got  # ha3b: kept for ``_note_offers``, which reads support against a lowering from it
     except verify.Unsaved as e:  # read, and not written: what was read still counts in this command
         _err(SOURCE_CHECK_FAILED)
+        a.got = e.cache
         return e.cache
     except Exception:
         _err(SOURCE_CHECK_FAILED)
@@ -1133,15 +1187,19 @@ def _source_lines(a, st: State, s: config.Settings, threads: list, fresh: dict |
     # c1g2: a lowering or retraction the member's source contradicts, from the results as
     # they are now (this run's source check may have just read them).
     shown = {r for t in threads for r in t.root_ids}
+    floors = _floors(getattr(a, "raw", ()), st.refusals, st.refused)
     for t in pull.active(getattr(a, "raw", ()), *pull.head_clock(st), _lowering_check(a, st)):
         ident = verify.norm_id(t.adv.id)
-        if t.refused is None or ident is None or t.root_id not in shown:
+        mine = _unapplied(t, floors)  # ha3b: refused by the memory, on what its other states read
+        refused = t.offered if mine else t.refused
+        if refused is None or ident is None or t.root_id not in shown:
             continue
-        what = f"a retraction of {ident}" if t.refused == pull.NONE else f"a withdrawal of {ident}" \
-            if t.refused == pull.WITHDRAWN else f"a lowering of {ident} to {t.refused}"
-        asked = _asked(a, st, t, t.refused)
+        what = f"a retraction of {ident}" if refused == pull.NONE else f"a withdrawal of {ident}" \
+            if refused == pull.WITHDRAWN else f"a lowering of {ident} to {refused}"
+        states = [_asked(a, st, t, refused)] + (_evidence(t, pull.widest(t)) if mine else [])
         out += [f"source check: {what} is not applied: the source supports {r['source']} for {name}"
-                for name, r in named(asked, verify.result_for(asked, cache) or {}) if r["why"] == "below-source"]
+                for x in states for name, r in named(x, verify.result_for(x, cache) or {})
+                if r["why"] == "below-source" and (not mine or pull._RANK.get(r["source"], 0) > pull._RANK[_to(t)])]
     return list(dict.fromkeys(out))
 
 

@@ -50,7 +50,7 @@ These govern what `pull.standing` decides from relay-bot lowerings. They do not 
 For every stored relay-bot thread whose offer a relay bot published (`offered_by` is set), at each run, with or without a checkpoint and whether or not the checkpoint lists the reply:
 
 - `to`: the level the offer brings the thread to: the offer, and notice for a withdrawal (also on a thread that stands at notice).
-- **Support read** (`verify.support`): the highest `source` among the `below-source` products of the cached results of the lowering's own question (`at_level(widest, offered, claimed)`) and of the thread's states as the reader judges and shows them (`cli._evidence`): the widest state and the state as posted, each at `to` and at the level it stands at. Counted when above `to`, with the time of the newest result that shows that level. A `below-source` result stands at any age, as today. A result counts only when it is of the state's own products.
+- **Support read** (`verify.support`): the highest `source` among the `below-source` products of the cached results of the lowering's own question (`at_level(widest, offered, claimed)`) and of the thread's states as the reader judges and shows them (`cli._evidence`): the widest state, the state as posted and, with a published narrowing, the narrowed list, each at `to` and at the level it stands at. Counted when above `to`, with the time of the newest result that shows any support above `to`. A `below-source` result stands at any age, as today. A result counts only when it is of the state's own products.
 - **Allowed** (`verify.allowed_at`): a fresh result of the lowering's question that confirms it, or that rests on whole reads of authorities giving no more. With the time of that result.
 
 Then, with `mem` the thread's entry:
@@ -60,13 +60,13 @@ Then, with `mem` the thread's entry:
 3. An offer at or above `mem`'s level changes nothing, confirmed or not. So a bot that returns to high, has that confirmed, and then offers notice again meets the same refusal.
 4. Nothing else touches it: not a failed read, a lost cache, a turned-off check, a raise, a new reply, a reply the checkpoint stops listing, or a thread with no offer for a time. The entry goes when the thread is no longer stored.
 
-The entry refuses every lowering of the thread to a level below its level.
+The entry refuses every relay-bot lowering of the thread to a level below its level, and of every thread with the same widest state (a channel copy), whether or not that copy has an entry. It holds nothing against a curator's lowering.
 
 **While an entry is held, the sources stay asked about the thread's lowered states** (`cli._lowered`, added to what `_matches` asks). Without this a result that refused the lowering would drop out of the cache as soon as the thread returned to its widest level (the cache keeps current states only), and the next confirmation of the question would apply the lowering again: the thread would alternate. With it, the support is read again each day and the entry ends on a read.
 
-**Clocks.** The times are those of the source check's runs, this machine's clock at the start of a run. A later run's result is a later read. Two runs that overlap (each lasts 30 seconds at most) are ordered by their starts; the source is taken not to have changed between them. A time after the clock (the clock was set back) is restated as now in the entry, and a cached result dated after the clock is never fresh (`verify.lowering`) and is read again at the next run (`verify._due`), so no result written under the wrong clock can end an entry. A clock set forward only makes entries older, which later reads then end as they should.
+**Clocks.** The times are those of the source check's runs, this machine's clock at the start of a run. A later run's result is a later read. Two runs that overlap (each lasts 30 seconds at most) are ordered by their starts; the source is taken not to have changed between them. A time after the clock (the clock was set back) is restated as now in the entry, but only when no cached result is dated after the clock: such a result may be older than the refusal, and it is read again at the next run (`verify._due`). When the entry is restated, every cached result is no newer than its time, so only a result written later can end it. A reader whose clock runs ahead of the checkpoints' by more than the checkpoints' interval ends no refusal (rule 2's checkpoint condition): too high, the safe side, as for a probation. A clock set forward only makes entries older, which later reads then end as they should.
 
-**Concurrency.** The record is rewritten under the state lock from what is on disk then, as before. Support this command read before it had the lock is carried into that rewrite (it only raises entries), so a result another command's run has replaced on disk, or one that could not be saved, still refuses. A come-down is never carried in: it is decided under the lock, from the results on disk.
+**Concurrency.** The record is rewritten under the state lock from what is on disk then, as before. Support this command read before it had the lock, and support its own source check returned (kept in memory, saved or not), is carried into that rewrite (it only raises entries), so a result another command's run has replaced on disk, or one that could not be saved, still refuses. A come-down is never carried in: it is decided under the lock, from the results on disk.
 
 ### What the memory does
 
@@ -259,3 +259,20 @@ fresheyes gpt-6.2-sol high, run 20261220-153323-05c96e, on snapshot 4bdcafea, re
 | S15: assertions on the key set and on `refused` | Fixed: restated against `refusals`. |
 | S16: `support` trusts the shape of a result | Fixed: only a result of the state's own products, and only a level it knows. |
 | S17: tests (both orders, the time persisted, per root) | Fixed: tests 1, 3, 6, 8. |
+
+## Code review, 2026-12-20
+
+Whole branch at 163bbd0. Independent: fresheyes gpt-6.2-sol high, run 20261220-160440-cc8069: 5 BLOCKER, 4 SUBSTANTIVE. Same-model pass beside it: 0 BLOCKER, 2 SUBSTANTIVE (the first is the independent review's curator finding).
+
+| Finding | Disposition |
+|---|---|
+| B: `run` and `verify` can lose support they just read (the results could not be saved, or another run replaced them) | Fixed: `_source_check` keeps what it returned (`a.got`), and `_note_offers` reads support from it into the record, before and under the lock. Test: the results cannot be saved. |
+| B: a clock set back lets a confirmation older than the refusal end it | Fixed: a time after the clock is restated as now only when no cached result is dated after the clock. At that moment every cached result is no newer than the restated time, so only a result written later can end the entry. Test: the clock set back. |
+| B: support read for the alert shown with a narrowed product list is not evidence | Fixed: `_bases` adds the narrowed list to the states read and asked. Test. |
+| B: a channel copy with no entry of its own applies unchecked beside a copy that refuses | Fixed: a reply's wait is refused by the floor of the widest state (`_refuses(t, floors)`), which channel copies share. Test. |
+| B: a thread with more than three aliases in its history can never have a refusal ended | Rebutted for this change, filed as ai-tools-alerts#gdqn. The end condition is v0.8.5's (`said is True or check.whole(...)` in `cli._note_offers` on main); the limit is the source check's `MAX_ALIASES`. Too high is the safe side and `spec/wire.md` states it. |
+| S: the memory holds a curator's lowering after its hold (both reviews) | Fixed: only a thread whose standing offer is a relay bot's has a floor. Test. |
+| S: a refusal that rests on a shown state's result is not reported | Fixed: `_matches` marks it `refused`, and the source lines name the support. Asserted in test 5. |
+| S: two assertions miss what they claim | Fixed: the no-checkpoint test runs with no usable checkpoint under the lock too; the withdrawal test asserts `refusals`. |
+| S: the plan's gate cannot run from the shared clone | Fixed: the plan names the single-branch clone. |
+| S (same-model): `support` gave the time of the highest result, not the newest | Fixed: the newest time among every result that shows support. |

@@ -495,7 +495,7 @@ def test_a_refusal_ends_on_whole_reads_of_no_more_than_notice_and_the_wait_start
     serve(m, reader_clock, C0 + DAY)
     cli.main(["pull"])
     cli.main(["verify"])
-    assert gurl(G1) in n.urls and State.load().refused == set()
+    assert gurl(G1) in n.urls and State.load().refusals == {}
     assert levels(capsys) == {G1: "critical"}  # not hidden, and not lowered unchecked yet
     (d,) = json.loads(out_of(capsys, ["check", "--json"])[1])
     assert (d["lowering_refused"], d["lowering_waits"]) == (None, "notice")

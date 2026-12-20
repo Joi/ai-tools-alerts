@@ -2,6 +2,7 @@
 keeps the level a source supported and the time of the read, it refuses whatever a cached
 answer says, and only a later read brings it down."""
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -10,6 +11,7 @@ from aitools_alerts import cli, config, pull, verify
 from aitools_alerts.state import State
 from mirror_helpers import T0
 from test_curator_hold_cli import ALL, AT, DAY, levels, serve
+from test_narrowing_cli import PAST, narrow
 from test_unverified_cli import C0, WAIT, clock_at, lower, refusal
 from test_verify import CVE, G1, KEV_CC, Net, ghsa, gurl
 from test_verify_cli import bot, env, feed, out_of, use  # noqa: F401 - env and feed are fixtures
@@ -141,6 +143,9 @@ def test_support_read_for_the_alert_as_it_shows_once_lowered_refuses_the_lowerin
     verify.run([shown], [shown], State.load().dir, fetch=net, now=M)  # read for the alert as shown: critical
     assert levels(capsys) == {G1: "high"}
     assert State.load().refusals == {root["id"]: ["critical", M]}
+    (d,) = json.loads(out_of(capsys, ["check", "--json"])[1])
+    assert (d["lowering_refused"], d["lowering_waits"]) == ("notice", None)  # said, though the question read nothing
+    assert refusal(G1, "notice") in out_of(capsys, ["check"])[1]
     serve(m, reader_clock, C0 + 2 * WAIT)
     assert levels(capsys) == {G1: "high"} and State.load().lowerings == {low["id"]: C0 + 2 * WAIT}
     n = use(monkeypatch, net)
@@ -223,14 +228,105 @@ def test_support_a_command_read_is_kept_when_the_results_on_disk_have_changed_si
 
 
 def test_support_is_remembered_by_a_command_with_no_checkpoint_and_with_no_check_nothing_is(feed, monkeypatch, capsys,
-                                                                                     reader_clock):
+                                                                                            reader_clock):
+    m, root, low = thread(feed, reader_clock, ident=CVE)
+    clock_at(monkeypatch, M)
+    a, st = command(m), State.load()
+    a.raw = pull.advisories(st)
+    monkeypatch.setattr(pull, "head_clock", lambda state: (None, None))  # no usable checkpoint, under the lock too
+    st.lowerings = {"0" * 64: 1}  # a change to write, so the record is saved
+    assert cli._note_offers(a, st, None, None, None) == {"0" * 64: 1} and State.load().refusals == {}  # no check: nothing read
+    asked = [cli._asked(a, st, t, "high") for t in a.raw]
+    verify.run(asked, asked, st.dir, fetch=Net().set(verify.KEV_URL, KEV_CC), now=M)
+    cli._note_offers(a, st, None, None, cli._lowering_check(a, st))
+    st = State.load()
+    assert st.refusals == {root["id"]: ["critical", M]} and low["id"] not in st.lowerings  # and no wait starts
+
+
+def test_support_the_command_s_own_source_check_read_is_remembered_when_the_results_cannot_be_saved(
+        feed, monkeypatch, capsys, reader_clock):
     m, root, low = thread(feed, reader_clock, ident=CVE)
     clock_at(monkeypatch, M)
     use(monkeypatch, Net().set(verify.KEV_URL, KEV_CC))
-    a, st = command(m), State.load()
-    a.raw = pull.advisories(st)
-    assert cli._note_offers(a, st, None, None, None) == {} and State.load().refusals == {}  # no check: nothing read
-    verify.run([cli._asked(a, st, t, "high") for t in a.raw], [cli._asked(a, st, t, "high") for t in a.raw], st.dir, now=M)
-    cli._note_offers(a, st, None, None, cli._lowering_check(a, st))
-    st = State.load()
-    assert st.refusals == {root["id"]: ["critical", M]}
+
+    def full(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(verify, "write_json", full)
+    cli.main(["verify"])
+    assert verify.load(State.load().dir)["results"] == {}  # nothing on disk
+    assert State.load().refusals == {root["id"]: ["critical", M]}
+    serve(m, reader_clock, C0 + 2 * WAIT)
+    assert levels(capsys) == {CVE: "critical"}
+
+
+def test_a_clock_set_back_does_not_let_a_confirmation_from_before_the_refusal_end_it(feed, monkeypatch, capsys,
+                                                                                       reader_clock):
+    m, root, low = thread(feed, reader_clock)
+    clock_at(monkeypatch, M + 1000)  # the clock is ahead
+    use(monkeypatch, Net().set(gurl(G1), ghsa()))  # the source gives high: the lowering to high is confirmed
+    cli.main(["verify"])
+    remember({root["id"]: ["critical", M + 2000]})  # support for critical, read after that
+    back = M - DAY
+    clock_at(monkeypatch, back)  # the clock is set back, behind both
+    cli.main(["check"])
+    assert State.load().refusals == {root["id"]: ["critical", M + 2000]}  # not restated: a result is dated after the clock
+    clock_at(monkeypatch, M + 1001)  # the clock reaches the confirmation's date: it is fresh again
+    serve(m, reader_clock, C0 + 2 * WAIT)
+    assert levels(capsys) == {G1: "critical"}  # and still older than the memory, restated only now
+    assert State.load().refusals == {root["id"]: ["critical", M + 1001]}
+    clock_at(monkeypatch, M + 2000 + RETRY)
+    serve(m, reader_clock, C0 + 2 * WAIT + DAY)
+    assert cli.main(["pull"]) == 0
+    cli.main(["verify"])  # a read after the refusal
+    assert levels(capsys) == {G1: "high"} and State.load().refusals == {root["id"]: ["high", M + 2000 + RETRY]}
+
+
+def test_support_read_for_the_alert_shown_with_its_narrowed_products_refuses_the_lowering(feed, monkeypatch, capsys,
+                                                                                            reader_clock):
+    m = feed([bot(id=G1, level="high")], ALL)
+    root = m.events["feed.json"][0]
+    narrow(m, root, PAST, at=AT + 5)
+    lower(m, root, "notice", at=AT + 10)
+    serve(m, reader_clock, C0)
+    assert cli.main(["pull"]) == 0
+    clock_at(monkeypatch, M)
+    (t,) = pull.advisories(State.load())
+    assert t.narrowed is not None
+    shown = replace(t.wide, products=list(t.narrowed), level="notice")
+    verify.run([shown], [shown], State.load().dir, fetch=Net().set(gurl(G1), MALWARE), now=M)
+    assert levels(capsys) == {G1: "high"} and State.load().refusals == {root["id"]: ["critical", M]}
+
+
+def test_a_channel_copy_with_no_entry_of_its_own_is_refused_with_the_copy_that_has_one(feed, monkeypatch, capsys,
+                                                                                        reader_clock):
+    m = feed([], ALL)
+    a = bot(id=CVE, level="critical")
+    one = m.root_post(m.bot_sec, a, files=("feed.json",), created_at=T0 + 100)
+    two = m.root_post(m.bot_sec, a, files=("critical.json",), created_at=T0 + 101)
+    lows = [lower(m, one, "high"), m.post(m.bot_sec, m.patch_text(level="high"), created_at=AT, files=("critical.json",),
+                                          tags=[["e", two["id"], "", "root"]])]
+    serve(m, reader_clock, C0)
+    assert cli.main(["pull"]) == 0
+    clock_at(monkeypatch, M)
+    use(monkeypatch, Net().set(verify.KEV_URL, OSError("down")))
+    remember({one["id"]: ["critical", M]})  # only one copy holds the memory
+    for at in (C0 + 100, C0 + 2 * WAIT):
+        serve(m, reader_clock, at)
+        assert levels(capsys) == {CVE: "critical"}
+        assert State.load().lowerings == {low["id"]: at for low in lows}  # neither wait runs
+
+
+def test_the_memory_of_a_relay_bot_lowering_does_not_hold_a_curator_s(feed, monkeypatch, capsys, reader_clock):
+    m, root, _ = thread(feed, reader_clock, to="notice")
+    clock_at(monkeypatch, M)
+    use(monkeypatch, Net().set(gurl(G1), MALWARE))
+    cli.main(["verify"])
+    assert State.load().refusals == {root["id"]: ["critical", M]}
+    m.reply(m.cur_sec, root, "level: high", created_at=AT + 50)  # a curator lowers it; the source then gives high
+    after = AT + 50 + pull.CURATOR_HOLD_S + 100
+    serve(m, reader_clock, after)
+    clock_at(monkeypatch, after)
+    use(monkeypatch, Net().set(gurl(G1), ghsa()))
+    assert cli.main(["pull"]) == 0
+    cli.main(["verify"])
+    assert levels(capsys) == {G1: "high"}  # the hold is over, and the check confirms the curator's level

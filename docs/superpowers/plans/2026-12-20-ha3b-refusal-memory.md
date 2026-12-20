@@ -63,7 +63,7 @@ Acceptance: `python3 -m pytest -q tests/test_refusal_memory_cli.py tests/test_un
 
 ## Whole-result verification
 
-`scripts/test-gate.sh` (the public scan, then every test). Then one independent review of `git diff origin/main...HEAD`, the pull request, and the merge with the no-reply author.
+`scripts/test-gate.sh` (the public scan, then every test), run on the committed head in a clone that holds this branch alone: `git clone --single-branch --branch <branch> <the repository> <dir>`, then the script there. The scan reads every ref of the clone it runs in, and the shared clone holds other sessions' branches; it also needs its terms file, which the script reports when it is missing. Then one independent review of `git diff origin/main...HEAD`, the pull request, and the merge with the no-reply author.
 
 ## Rollback
 

@@ -744,12 +744,13 @@ def support(adv, level: str, cache: dict | None, rs=None, stated=None, pin=None,
     them (``cli._evidence``). They pick aliases by different rules, so one can hold
     support another does not. A product's ``below-source`` result counts, at any age (it
     rests on bodies that were read), when it names a level above ``floor`` and the result
-    is of the state's own products. Of two results that show the same level, the newer
-    one's time."""
+    is of the state's own products. The time is the newest among every result that shows
+    support above ``floor``, whatever level it shows: a come-down must rest on a read
+    made after all of them."""
     if cache is None:
         return None
     rs = rs or ruleset.load()
-    best = None
+    top = at = None
     for state in (at_level(adv, level, claimed(adv, level, stated, rs, pin)), *also):
         t = _Target(state)
         held = cache["results"].get(t.key)
@@ -757,9 +758,9 @@ def support(adv, level: str, cache: dict | None, rs=None, stated=None, pin=None,
             continue
         for p in held["products"].values():
             if p["why"] == "below-source" and _RANK.get(p["source"], 0) > _RANK[floor]:
-                top = (_RANK[p["source"]], held["at"])
-                best = top if best is None or top > best else best
-    return None if best is None else (_LEVELS[best[0]], best[1])
+                top = _RANK[p["source"]] if top is None else max(top, _RANK[p["source"]])
+                at = held["at"] if at is None else max(at, held["at"])
+    return None if top is None else (_LEVELS[top], at)
 
 
 def allowed_at(adv, level: str, cache: dict | None, now: float, rs=None, stated=None, pin=None) -> int | None:
