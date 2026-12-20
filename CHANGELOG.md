@@ -2,21 +2,37 @@
 
 ## Unreleased
 
-A vendor's own repository advisory counts for an alert that leads with the CVE (ai-tools-alerts#92pz, item 2). The reader and the poster change; install both. No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.7.
+A member's check reads a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#pyfd, the member's half of ai-tools-alerts#92pz item 2). The reader changes; the poster does not yet read the entry this way, so no level changes on the feed. No wire format, schema version, ruleset, scope, manifest or state file change. A rollback is installing 0.8.8.
 
-What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check, and since ai-tools-alerts#m50q the poster, read the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, neither did: an alias counted only when the database's own entry named the CVE. Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
+What was wrong. GitHub's advisory database has no entry for some advisories a vendor publishes in its own repository. Since 0.8.0 a member's check reads the vendor's entry for such an advisory when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not: an alias counted only when the database's own entry named the CVE. So the poster could set no level on such an entry that a member's check could read, and Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
 
 What changed.
 
-- For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, by the poster and by a member's check, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when one check's five repository requests can ask every repository for each.
+- For a CVE first id, each GHSA alias the database answers 404 for is asked of the product's repositories, in the check's second pass, under one rule (`verify.repo_asks`): at most three advisory aliases, and only when the pass's five requests can ask every repository for each.
 - The entry ties its advisory to the alert when its own `cve_id`, or a CVE among its `identifiers`, is the alert's first id. The alert's alias list alone ties nothing, as before.
-- Support only. A member's check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database. The poster counts the reading for the level and its claim, and starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
-- A member's check that could not ask the repository, or got no answer, leaves a result that is not confirmed as unread, so the alert is read again in the next run, not a day later.
-- The second pass of a member's check now starts at a place that reaches every alert in turn. It moved five places an hour, which with five or ten waiting alerts was the same place every hour.
+- Support only. The check takes from the entry a `confirmed` level or "the source supports more", and nothing else: a withdrawn entry confirms no withdrawal, an entry that states less contradicts nothing, and a published lowering still needs every alias read from the database.
+- When the repository could not be asked, or gave no answer, a result that is not confirmed is unread, so the alert is read again in the next run, not a day later. That holds for a contradiction too: while the repository that could tie the alias is silent, "nothing supports this" is not known and is not reported. A repository that never answers keeps such an alert unread, as it already does for an alert that leads with the GHSA id.
+- The second pass takes the waiting alerts in an order drawn for each run from the run's time and the alert's key, so each has an equal chance of coming first whichever alerts wait beside it, and no posted alert can be chosen to stay ahead of another. It started five places further on each hour, which with five waiting alerts was the same place every hour. This order applies to alerts that lead with a GHSA id too.
+- A vendor's entry that lists more than 50 CVE ids ties nothing; beside a GHSA first id it is read as before.
+
+What does not change. Every request a check made it still makes, in the same order, before any repository request; nothing a repository says is stored, and the version ranges kept for an alert are the database's. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers.
+
+The poster counts a vendor's own repository advisory for an alert that leads with the CVE (ai-tools-alerts#92pz, item 2; the member's half is the entry above). Install the poster and the CLI together: a member's check older than the entry above shows a raise that rests on such an entry as "not verified from this machine". No wire format, schema version, ruleset, scope, manifest, ledger or state file change. A rollback is installing 0.8.8.
+
+What was wrong. Since ai-tools-alerts#m50q the poster reads a vendor's repository entry for an advisory GitHub's database lacks when the alert's first id is the GHSA id. When the first id is the CVE and the GHSA id is an alias, it did not, so Hermes CVE-2026-153026 (GHSA-jhq9-2fj9-wjvq, CWE-88, patched) is a notice for that reason alone.
+
+What changed.
+
+- For a CVE first id the poster asks the product's repositories for each GHSA alias the database answers 404 for, under the rule a member's check uses (`verify.repo_asks`), and counts the entry only when it names the CVE.
+- Support only. The reading counts for the level and its claim. The poster starts no wait for a lower level on such a thread; when the entry stops supporting the level the thread is no longer renewed and steps down as any level nothing confirms.
 - The pass that rates a listed notice again (ai-tools-alerts#ark8) takes a notice that leads with a CVE and has one such alias, from the vendor's entry that names the CVE.
 - Admission: a candidate that leads with a CVE asks the repository for the GHSA id its page confirmed. An entry that names no CVE, or another, is no reading, and the candidate is asked again for the database's answer for seven days, as before.
 
-What does not change. Every request a member's check made it still makes, in the same order, before any repository request; nothing a repository says is stored. An alias the database holds is read from the database alone. An alert CISA's catalog confirms keeps its result whatever a repository answers. An older CLI reads no repository beside a CVE first id and shows a raise that rests on one as "not verified from this machine": more, never less. Hermes CVE-2026-153026 is read by the listed-notice pass in its turn; whether it posts depends on its age at first sight (ai-tools-alerts#0dvh), as for any notice.
+What does not change. An alias the database holds is read from the database alone. Hermes CVE-2026-153026 is read by the listed-notice pass in its turn; whether it posts depends on its age at first sight (ai-tools-alerts#0dvh), as for any notice.
+
+## 0.8.8 — 2026-12-20
+
+Two changes, released together: the poster rates a notice a digest has listed again from its source's fields (ai-tools-alerts#ark8), and the CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). Install the poster for the first and the CLI for the second; the mirror exporter differs from 0.8.7 only in the release its page names. No wire format, schema version, ruleset, manifest or ledger change. A rollback is installing 0.8.7, which ignores the two new files on members' machines and the two new maps in the poster's catalog inventory.
 
 A notice that a digest has listed is rated again from its source's fields, with no input record and no person (ai-tools-alerts#ark8). No wire format, schema version, manifest, ledger or state file change; the catalog inventory file gains two optional maps. A rollback is installing 0.8.7.
 
@@ -31,11 +47,7 @@ What changed.
 
 What does not change. The page's prose sets no level in this pass, and nothing but a journaled root is written to the state. A read that fails, a 404 with no repository entry, a page that does not parse: the notice stays, and is read again when its turn comes. Cursor GHSA-9c7f-cw7v-hw39 stays a notice (eleven days old at first sight), and so does Hermes CVE-2026-153026 (a CVE first id, ai-tools-alerts#92pz). A notice composed more than a week after its publication and listed before this release counts as old, since its first sight is not on record. A notice that lists several advisories of one fix is not raised.
 
-## 0.8.7 — 2026-12-20
-
-Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
-
-The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.6.
+The CLI reads the catalog and tells a member about a match on that member's machine (ai-tools-alerts#8nb4). No wire format, schema version, manifest, ledger or alert state file change; one new file in the state directory, `catalog.json`, with its lock `.catalog.lock`, which earlier releases ignore. A rollback is installing 0.8.7.
 
 What was missing. The poster publishes every in-scope advisory to a catalog channel, which the mirror serves as `catalog.json` (ai-tools-alerts#q03f). No reader used it: a member running a catalog product, or a channel product affected by a notice, was told nothing unless the advisory also became an alert.
 
@@ -47,7 +59,7 @@ What changed.
 - The skills and `snippets/AGENTS.md` describe the two JSON keys and the rule: a catalog entry is notify only.
 - An alert thread for the same advisory and product governs: the entry is hidden, also after the thread was retracted or a correction dropped the alias or the product. Entries that share an id, directly or through another entry, are one advisory.
 
-What a reader trusts. A catalog event counts when its signature verifies, its key is a poster of the root-signed manifest, and it is a root bound to the catalog channel alone; the manifest's `retracted` list applies. No signed checkpoint lists catalog events (released readers refuse a checkpoint that names one), so the mirror can withhold an entry or serve an older file. The CLI keeps what it has accepted and merges each fetch into it, so an entry this machine holds is not replaced by an older one; a withheld entry leaves a member where 0.8.6 is.
+What a reader trusts. A catalog event counts when its signature verifies, its key is a poster of the root-signed manifest, and it is a root bound to the catalog channel alone; the manifest's `retracted` list applies. No signed checkpoint lists catalog events (released readers refuse a checkpoint that names one), so the mirror can withhold an entry or serve an older file. The CLI keeps what it has accepted and merges each fetch into it, so an entry this machine holds is not replaced by an older one; a withheld entry leaves a member where 0.8.7 is.
 
 What does not change. Nothing in the catalog path can delay or fail an alert. The fetch runs after every notification and correction of a run, under its own lock (never waited for), with 10 seconds for the request and 5 seconds of signature checks. A run that interrupts does no catalog work at all, not even a read of the stored catalog, because the session-start hook prints its line only once the command has ended. A run whose pull failed, or whose alerts are stale or unverified, makes no catalog request and lists what is stored. A catalog failure is one line (on stderr in `run`, in `pull`'s own line) and changes no exit code and no alert output.
 
@@ -55,7 +67,11 @@ A key that the manifest drops is a rollback boundary for the catalog: its entrie
 
 For members: copy the hook, the skill and the snippet again to get the note and the rule; the CLI alone already lists the matches in `check`.
 
-Not in this release: a signed checkpoint for the catalog, and a source check for catalog-only matches.
+Not in this release: a signed checkpoint for the catalog (the mirror can withhold an entry undetected, ai-tools-alerts#vb3m), and a source check for catalog-only matches (ai-tools-alerts#a409).
+
+## 0.8.7 — 2026-12-20
+
+Two changes to how a reader holds a relay-bot lowering, released together (ai-tools-alerts#ha3b, then ai-tools-alerts#z3bp). The reader, the mirror exporter and the poster's signer change; install all three. No wire format, schema version, ruleset, manifest, ledger or state file change on the poster or the mirror; a member's `unverified.json` gains a key (below). A rollback is installing 0.8.6, with the downgrade below on members' machines.
 
 The reader's memory of a relay-bot lowering its own source check refused keeps the level a source supported and the time of the read (ai-tools-alerts#ha3b). Reader only: no wire format, schema version, ruleset, manifest or ledger change, and nothing for the poster or the mirror. The first part of ai-tools-alerts#z3bp; the fallback rule itself follows there.
 

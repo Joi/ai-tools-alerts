@@ -42,7 +42,6 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
-import math
 import re
 import socket
 import threading
@@ -415,7 +414,8 @@ def _repo_names(obj) -> list:
     listed = obj.get("identifiers") if isinstance(obj, dict) else None
     named = [obj.get("cve_id")] if isinstance(obj, dict) else []
     named += [i.get("value") for i in (listed if isinstance(listed, list) else []) if isinstance(i, dict)]
-    return [n for n in named if isinstance(n, str) and ruleset.source_of(norm_id(n)) == "kev"]
+    found = sorted({norm_id(n) for n in named if isinstance(n, str) and ruleset.source_of(norm_id(n)) == "kev"})
+    return found if len(found) <= MAX_NAMES else []  # more than a record may name: it ties nothing, and is read
 
 
 def _ghsa_reading(obj, lookup_id: str):
@@ -1108,7 +1108,7 @@ class _Run:
         return tuple(i for i in repo_asks(t.first, t.aliases, self.repos(t))
                      if i in self.absent and (i == t.first or i in counted))
 
-    def vendor(self, t, i: str | None = None) -> dict | None:
+    def vendor(self, t, i: str | None = None, ask: bool = True) -> dict | None:
         """The record of the vendor's own advisory ``i`` (the thread's first id when not
         given, 19tb; an alias beside a CVE first id, 92pz), which the database answered
         404 for in this run, or None: no such answer, no repository, no request left, or
@@ -1118,7 +1118,8 @@ class _Run:
         each read asks for the body. The record's ``names`` are the CVE ids the entry
         states for itself (``_repo_names``); its ``lowers`` is false, so nothing is read
         on from them. ``repo_open`` takes (id, repository) when that request was not made
-        or met no answer: what the entry would say is then not known (``pending``)."""
+        or met no answer: what the entry would say is then not known (``pending``).
+        Not ``ask``: no request is made, and an answer this run already has is still used."""
         i = t.first if i is None else i
         if i not in self.absent:
             return None
@@ -1128,6 +1129,9 @@ class _Run:
                 try:
                     url = repo_url(i, repo)
                 except ValueError:  # a scope file with a repository this reader does not ask: none is read
+                    return None
+                if not ask:
+                    self.repo_open.add(key)
                     return None
                 got = self._get(url, None, "ghsa", self._spend_repo)
                 if self.how in ("cut", "none"):
@@ -1561,26 +1565,30 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
     # vendor's repository, after every request above and with its own count, so none of
     # them is displaced or delayed. A thread it reads gets that read's result in place of
     # ``unread``; one it does not reach is asked again next run, as any unread thread is.
-    # They take turns: the pass starts ``step`` threads further on with each hour, so threads
-    # whose repository read fails every run (a signer can post five such) keep no other waiting.
+    # They take turns, so threads whose repository read fails every run (a signer can post
+    # five such) keep no other waiting.
     # 92pz: a CVE-first thread is asked for the GHSA aliases the database lacks (``repo_asks``),
-    # which can take up to MAX_REPO_FETCHES requests, so every thread must come first in its
-    # turn: ``step`` is the largest number up to MAX_REPO_FETCHES that shares no factor with
-    # the count. Not a state asked about as a lowering, which no repository entry confirms,
-    # and not the thread the first pass was cut short on.
+    # which can take up to MAX_REPO_FETCHES requests, so every thread must come first in some
+    # hour, whichever threads wait beside it (the first pass's count decides that, and it
+    # changes from run to run). The order is by a hash of this run's time, to the second,
+    # and the thread's key: each run every thread has an equal chance of each place, nothing
+    # is stored, and a signer, who does not know the second a member's check runs in, can
+    # choose no state that keeps ahead of another. No run is promised to a thread; the
+    # chance that one has not come first falls by a fixed share with every run.
+    # Not a state asked about as a lowering, which no repository entry confirms, and not
+    # the thread the first pass was cut short on.
     # Support only: beside a CVE first id an entry can make a product's result ``match`` or
     # ``below-source``, what its fields support, and no other: every other result is what
     # the database and the catalog gave (``plain``). A vendor's entry that is withdrawn or
     # states less confirms no withdrawal and denies no support. Nor does it add to the version
     # ranges kept for the thread (swfe): those stay the first pass's.
     asking = [t for t in took if job.asks(t) and (ruleset.source_of(t.first) == "ghsa" or not (t.asked or t is cut))]
-    step = next(k for k in range(MAX_REPO_FETCHES, 0, -1) if math.gcd(k, len(asking)) == 1) if asking else 0
-    turn = (now // 3600 * step) % len(asking) if asking else 0
+    asking.sort(key=lambda t: hashlib.sha256(f"{now}:{t.key}".encode()).digest())
     late = False
-    for t in asking[turn:] + asking[:turn]:
+    for t in asking:
         late = late or clock() - start >= RUN_SECONDS  # the run's seconds are over: no request from here on
         if ruleset.source_of(t.first) == "ghsa":
-            rec = None if late else job.vendor(t)
+            rec = job.vendor(t, None, not late)  # late: an answer another thread already got is still read
             if rec is None:
                 continue
             products = job.thread(t, known, first=rec)
@@ -1588,10 +1596,7 @@ def run(current, wanted, state_dir, fetch=None, now: float | None = None, clock=
             # Judged again from this run's reads, all memoised (only an alias the first pass
             # asked the database for is asked here), with the entries that name the CVE.
             asks = job.asks(t)
-            if late:
-                job.repo_open.update((a, repo) for a in asks for repo in job.repos(t))
-            tied = {a: r for a in (() if late else asks)
-                    if (r := job.vendor(t, a)) is not None and t.first in r["names"]}
+            tied = {a: r for a in asks if (r := job.vendor(t, a, not late)) is not None and t.first in r["names"]}
             products, stated = plain[t.key]
             if any(job.pending(t, a) for a in asks if a not in tied) \
                     and any(p["result"] != CONFIRMED for p in products.values()):
