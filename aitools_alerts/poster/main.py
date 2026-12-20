@@ -1168,20 +1168,30 @@ class Run:
         self.asked = set(asks)  # for the line about unread ids: these came from pages, through ghsa_lookup
         path = self.config.admit_turn if self.config.admit_turn_free() else None
         after, seen = sources.load_turn(path) if path is not None else (None, frozenset())
-        made, place = set(), after
-        for i in sources.in_turn(asks, after, seen):
+        made, place, owed = set(), after, None
+        order = sources.in_turn(asks, after, seen)
+        if after in asks and after not in seen:
+            # m50q: the id the last run's share ended on, between the database's 404 and a
+            # repository: first of all now, ahead of the new ones, so it is read whole
+            order.remove(after)
+            order.insert(0, after)
+        for i in order:
             before = self.api.requests
             for repos in asks[i]:
                 self._admit_read(i, repos)
-            if i in self.api.unread:
-                # m50q: the share ended between the database's 404 and a repository: the id
-                # keeps its turn, or one that always meets the last request is never read
+            if i in self.api.unread and self.api.requests > before:
+                # m50q: cut off after its first request. It is kept as the turn's place and
+                # as not yet asked for, which is how the next run knows it comes first: an
+                # id that met a run's last request each time was never read otherwise.
+                owed = i
                 break
             if self.api.requests > before:
                 made.add(i)
                 if i in seen:
                     place = i  # the ring's place; a first request is ahead of the ring and moves nothing
-        if made:
+        if owed is not None:
+            place, seen = owed, seen - {owed}
+        if made or owed is not None:
             try:
                 if path is None:
                     raise ValueError("its path is another file's")

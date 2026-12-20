@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from aitools_alerts import ruleset, schema, verify
+from aitools_alerts import ruleset, schema, verify, wire
 from aitools_alerts.poster import inputs, recompute, sources
 from aitools_alerts.poster.ledger import Entry
 
@@ -1050,9 +1050,15 @@ def test_a_thread_is_raised_when_the_vendors_entry_comes_to_state_more(env):
     env.collector([finding(severity="moderate")])
     run(env, 0)
     env.api.put_repo(R, G, repo_json(G, R, cwes=("CWE-506",)))
-    assert hours(env, 1, 3) == [(1, "critical")]
+    relay = run(env, 1)
+    assert levels(relay) == [{"level": "critical"}]
+    (tag,) = [c.claim for c in relay.calls if c[0] == "feed" and c[1] is not None]
+    said = wire.claim_of({"tags": [tag]})  # the raise's own claim, not the root's
+    assert (said["id"], said["level"], said["source"]) == (G, "critical", "ghsa")
+    assert said["fields"]["repository"] == R and said["fields"]["type"] is None and said["fields"]["cwes"] == ["CWE-506"]
+    assert ruleset.check_claim(said, "Claude Code") == "ok" and hours(env, 2, 3) == []
     (e,) = entries(env)
-    assert e["level"] == "critical" and e["claim"]
+    assert e["level"] == "critical" and e["claim"] == tag[1]
     assert member(env, e)["claude-code\nClaude Code"]["result"] == "confirmed"
 
 
@@ -1091,3 +1097,26 @@ def test_a_cve_first_candidate_asks_no_repository_and_keeps_its_retry(env, repo_
     env.api.put(G, ghsa_json(G, cve=cve))
     run(env, 1)
     assert [e["level"] for e in entries(env)] == ["high"] and not [u for u in env.api.calls if "/repos/" in u]
+
+
+def test_an_id_cut_off_is_asked_first_though_new_ids_keep_coming(env):
+    """Nine new ids and one that needs two requests fill a run; it is cut off after the
+    database's 404. Nine more new ids come the next hour, sorted ahead of it: it is
+    asked first all the same, and posts."""
+    first = [f"GHSA-aaaa-bbbb-ee{k:02d}" for k in range(10)]
+    target = first[-1]
+    for i in first[:-1]:
+        env.api.put(i, ghsa_json(i, **WEAK))
+    env.api.put(target, 404)
+    env.api.put_repo(R, target, repo_json(target, R))
+    _record(env, first)
+    run(env, 5)
+    assert env.api.calls[-1].endswith("/advisories/" + target) and entries(env) == []
+    more = [f"GHSA-aaaa-bbbb-dd{k:02d}" for k in range(9)]
+    for i in more:
+        env.api.put(i, ghsa_json(i, **WEAK))
+    before = len(env.api.calls)
+    _record(env, more)
+    run(env, 6)
+    assert [u.rsplit("/", 1)[1] for u in env.api.calls[before:before + 2]] == [target, target]
+    assert [(e["advisory"]["id"].split(":")[0], e["level"]) for e in entries(env)] == [(target, "high")]
